@@ -1,0 +1,50 @@
+use std::sync::Arc;
+use tokio::sync::RwLock;
+
+use crate::core::config::AppConfig;
+use crate::bridge::event_bus::TelemetryEventBus;
+use crate::models::office::OfficeState;
+use crate::models::registry::CosmeticsRegistry;
+use crate::orchestrator::fatigue::FatigueTracker;
+use crate::services::registry::RegistryService;
+use crate::sync::db::UserStateVector;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<AppConfig>,
+    pub event_bus: TelemetryEventBus,
+    pub is_active_task: Arc<RwLock<bool>>,
+    pub office_state: Arc<RwLock<OfficeState>>,
+    pub cosmetics_registry: Arc<CosmeticsRegistry>,
+    pub fatigue_tracker: Arc<RwLock<FatigueTracker>>,
+    pub user_vector: Arc<RwLock<UserStateVector>>,
+}
+
+impl AppState {
+    pub fn new(config: AppConfig, event_bus: TelemetryEventBus) -> Self {
+        let registry = RegistryService::load_registry(None);
+        let office = OfficeState::default();
+
+        let initial_vector = UserStateVector {
+            user_id: "default_user".into(),
+            updated_at_timestamp: chrono::Utc::now().timestamp(),
+            xp_points: 0,
+            coin_balance: 1000, // Initial starter coins for testing store & office upgrades
+            unlocked_items: vec!["desk_wood_01".into()],
+            equipped_items: vec!["desk_wood_01".into()],
+            office_tier: office.tier,
+            tokens_used: 0,
+            workspace_settings: serde_json::json!({"theme": "dark"}),
+        };
+
+        Self {
+            config: Arc::new(config),
+            event_bus,
+            is_active_task: Arc::new(RwLock::new(false)),
+            office_state: Arc::new(RwLock::new(office)),
+            cosmetics_registry: Arc::new(registry),
+            fatigue_tracker: Arc::new(RwLock::new(FatigueTracker::new())),
+            user_vector: Arc::new(RwLock::new(initial_vector)),
+        }
+    }
+}
