@@ -262,15 +262,17 @@ async fn stripe_webhook(
     body: axum::body::Bytes,
 ) -> impl IntoResponse {
     let sig_header = headers.get("Stripe-Signature").and_then(|v| v.to_str().ok());
+    if let Err(e) = BillingService::validate_signature(sig_header, &body) {
+        return Json(json!({ "success": false, "message": e }));
+    }
     let payload: StripeEvent = match serde_json::from_slice(&body) {
-        Ok(evt) => evt,
-        Err(err) => return Json(json!({ "success": false, "message": format!("Invalid Stripe JSON payload: {err}") })),
+        Ok(p) => p,
+        Err(e) => return Json(json!({ "success": false, "message": e.to_string() })),
     };
-
     let mut user = state.user_vector.write().await;
-    match BillingService::handle_webhook_event(payload, &mut user, sig_header, &body) {
+    match BillingService::handle_webhook_event(payload, &mut user) {
         Ok(msg) => Json(json!({ "success": true, "message": msg })),
-        Err(err) => Json(json!({ "success": false, "message": err })),
+        Err(e)  => Json(json!({ "success": false, "message": e })),
     }
 }
 

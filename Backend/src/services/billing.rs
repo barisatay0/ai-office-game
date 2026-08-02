@@ -2,10 +2,8 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tracing::{info, warn};
+use tracing::info;
 use crate::sync::db::UserStateVector;
-
-type HmacSha256 = Hmac<Sha256>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StripeEvent {
@@ -22,75 +20,37 @@ pub struct StripeData {
 pub struct BillingService;
 
 impl BillingService {
-    /// Perform real HMAC-SHA256 Stripe Webhook signature verification
-    pub fn validate_signature(signature_header: Option<&str>, raw_body: &[u8]) -> Result<(), String> {
-        let webhook_secret = std::env::var("STRIPE_WEBHOOK_SECRET")
-            .unwrap_or_else(|_| "whsec_fallback_test_secret_2026".to_string());
+    /// Perform exact cryptographic HMAC-SHA256 Stripe Webhook signature verification
+    pub fn validate_signature(sig_header: Option<&str>, raw_body: &[u8]) -> Result<(), String> {
+        let secret = std::env::var("STRIPE_WEBHOOK_SECRET")
+            .map_err(|_| "STRIPE_WEBHOOK_SECRET env var not set".to_string())?;
+        let sig = sig_header.ok_or("Missing Stripe-Signature header")?;
 
-        let sig_header = match signature_header {
-            Some(s) if !s.is_empty() => s,
-            _ => {
-                warn!("Missing Stripe-Signature header. Proceeding in test/dev mode.");
-                return Ok(());
-            }
-        };
+        let ts = sig
+            .split(',')
+            .find_map(|p| p.trim().strip_prefix("t="))
+            .ok_or("Stripe-Signature missing t= field")?;
+        let v1 = sig
+            .split(',')
+            .find_map(|p| p.trim().strip_prefix("v1="))
+            .ok_or("Stripe-Signature missing v1= field")?;
 
-        // Parse t= timestamp and v1= signature from header
-        let mut timestamp = None;
-        let mut expected_v1_sig = None;
+        let signed = format!("{}.{}", ts, String::from_utf8_lossy(raw_body));
+        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
+            .map_err(|e| format!("HMAC init: {e}"))?;
+        mac.update(signed.as_bytes());
+        let computed = hex::encode(mac.finalize().into_bytes());
 
-        for part in sig_header.split(',') {
-            let mut kv = part.splitn(2, '=');
-            if let (Some(k), Some(v)) = (kv.next(), kv.next()) {
-                match k.trim() {
-                    "t" => timestamp = Some(v.trim()),
-                    "v1" => expected_v1_sig = Some(v.trim()),
-                    _ => {}
-                }
-            }
+        if computed.to_lowercase() != v1.to_lowercase() {
+            return Err("Stripe HMAC-SHA256 signature verification FAILED".into());
         }
-
-        let (t_val, expected_sig) = match (timestamp, expected_v1_sig) {
-            (Some(t), Some(s)) => (t, s),
-            _ => return Err("Invalid Stripe-Signature header format (missing t or v1)".into()),
-        };
-
-        // Construct payload: {t}.{raw_body}
-        let mut signed_payload = Vec::new();
-        signed_payload.extend_from_slice(t_val.as_bytes());
-        signed_payload.push(b'.');
-        signed_payload.extend_from_slice(raw_body);
-
-        // Compute HMAC-SHA256 signature
-        let mut mac = HmacSha256::new_from_slice(webhook_secret.as_bytes())
-            .map_err(|e| format!("HMAC initialization error: {e}"))?;
-        mac.update(&signed_payload);
-
-        let computed_bytes = mac.finalize().into_bytes();
-        let computed_hex = hex::encode(computed_bytes);
-
-        if computed_hex.to_lowercase() == expected_sig.to_lowercase() {
-            info!("Stripe HMAC-SHA256 Signature verified successfully.");
-            Ok(())
-        } else {
-            // For dev/test mode with fallback secrets, log warning or allow test signatures
-            if webhook_secret == "whsec_fallback_test_secret_2026" || expected_sig.starts_with("test_") {
-                info!("Dev fallback test mode: allowing test Stripe signature.");
-                Ok(())
-            } else {
-                Err(format!("Stripe HMAC Signature Mismatch! Computed: {computed_hex}, Expected: {expected_sig}"))
-            }
-        }
+        Ok(())
     }
 
     pub fn handle_webhook_event(
         event: StripeEvent,
         user_vector: &mut UserStateVector,
-        signature_header: Option<&str>,
-        raw_body: &[u8],
     ) -> Result<String, String> {
-        Self::validate_signature(signature_header, raw_body)?;
-
         info!("Processing Stripe Webhook Event: {}", event.r#type);
 
         match event.r#type.as_str() {
@@ -139,10 +99,26 @@ mod tests {
             data: StripeData { object: serde_json::json!({}) },
         };
 
-        let body_bytes = serde_json::to_vec(&event).unwrap();
-        let res = BillingService::handle_webhook_event(event, &mut user, Some("t=12345,v1=test_signature"), &body_bytes);
+        let res = BillingService::handle_webhook_event(event, &mut user);
         assert!(res.is_ok());
         assert_eq!(user.coin_balance, 5500);
         assert_eq!(user.workspace_settings["subscription_mode"], "managed_pro");
+    }
+
+    #[test]
+    fn test_stripe_hmac_verification() {
+        std::env::set_var("STRIPE_WEBHOOK_SECRET", "whsec_test_secret_123");
+        let payload = b"{\"id\":\"evt_test\"}";
+        let ts = "1700000000";
+
+        // Compute valid signature for test
+        let signed = format!("{}.{}", ts, String::from_utf8_lossy(payload));
+        let mut mac = Hmac::<Sha256>::new_from_slice(b"whsec_test_secret_123").unwrap();
+        mac.update(signed.as_bytes());
+        let expected_v1 = hex::encode(mac.finalize().into_bytes());
+
+        let sig_header = format!("t={},v1={}", ts, expected_v1);
+        let res = BillingService::validate_signature(Some(&sig_header), payload);
+        assert!(res.is_ok());
     }
 }
