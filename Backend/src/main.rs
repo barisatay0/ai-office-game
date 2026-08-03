@@ -27,6 +27,7 @@ use crate::bridge::websocket::ws_handler;
 use crate::models::events::AgentId;
 use crate::orchestrator::workflow::WorkflowOrchestrator;
 use crate::services::billing::{BillingService, StripeEvent};
+use crate::services::google_auth::{GoogleAuthService, GoogleCallbackPayload};
 use crate::sync::db::{CloudSyncDatabase, UserStateVector};
 use crate::sync::reconciler::StateReconciler;
 
@@ -48,6 +49,14 @@ pub struct TaskResponse {
 #[derive(Debug, Deserialize)]
 pub struct OAuthLoginRequest {
     pub code: String,
+    pub redirect_uri: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GoogleAuthCallbackRequest {
+    pub code: String,
+    pub state: Option<String>,
+    pub code_verifier: Option<String>,
     pub redirect_uri: Option<String>,
 }
 
@@ -99,7 +108,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // OAuth2 Authentication Routes
         .route("/api/auth/github", post(github_auth_login))
         .route("/api/auth/google", post(google_auth_login))
+        .route("/api/auth/google/url", get(google_auth_url))
+        .route("/api/auth/google/callback", post(google_auth_callback))
         .route("/api/auth/refresh", post(refresh_token))
+        .route("/api/auth/me", get(get_auth_me))
         // Task Orchestration Routes
         .route("/api/v1/task", post(trigger_task))
         .route("/api/v1/sync", post(sync_state))
@@ -201,12 +213,116 @@ async fn github_auth_login(Json(payload): Json<OAuthLoginRequest>) -> impl IntoR
     }
 }
 
-async fn google_auth_login(Json(payload): Json<OAuthLoginRequest>) -> impl IntoResponse {
+async fn google_auth_url(
+    State(state): State<AppState>,
+) -> Json<serde_json::Value> {
+    let google_service = GoogleAuthService::new();
+    let resp = google_service.get_auth_url();
+
+    {
+        let mut active_states = state.active_oauth_states.write().await;
+        active_states.insert(resp.state.clone());
+    }
+
+    Json(json!({
+        "success": true,
+        "url": resp.url,
+        "code_verifier": resp.code_verifier,
+        "state": resp.state,
+    }))
+}
+
+async fn google_auth_callback(
+    State(state): State<AppState>,
+    Json(payload): Json<GoogleAuthCallbackRequest>,
+) -> (axum::http::StatusCode, Json<serde_json::Value>) {
+    let is_valid_state = if let Some(ref req_state) = payload.state {
+        let mut active_states = state.active_oauth_states.write().await;
+        active_states.remove(req_state)
+    } else {
+        false
+    };
+
+    if !is_valid_state {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({
+                "success": false,
+                "message": "Invalid OAuth State / CSRF Attempt"
+            })),
+        );
+    }
+
+    let google_service = GoogleAuthService::new();
+    let callback_payload = GoogleCallbackPayload {
+        code: payload.code,
+        state: payload.state,
+        code_verifier: payload.code_verifier,
+        redirect_uri: payload.redirect_uri,
+    };
+
+    match google_service.exchange_code(&callback_payload).await {
+        Ok(profile) => {
+            let user_id = profile.sub.clone();
+
+            {
+                let mut user = state.user_vector.write().await;
+                user.user_id = user_id.clone();
+                user.google_ai_enabled = true;
+                user.google_access_token = Some(profile.access_token.clone());
+                user.updated_at_timestamp = chrono::Utc::now().timestamp();
+            }
+
+            match encode_jwt(&user_id, None) {
+                Ok(token) => (
+                    axum::http::StatusCode::OK,
+                    Json(json!({
+                        "success": true,
+                        "user_id": user_id,
+                        "email": profile.email,
+                        "name": profile.name,
+                        "google_ai_enabled": true,
+                        "token": token
+                    })),
+                ),
+                Err(err) => (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "success": false,
+                        "message": err
+                    })),
+                ),
+            }
+        }
+        Err(err) => (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({
+                "success": false,
+                "message": err
+            })),
+        ),
+    }
+}
+
+async fn google_auth_login(
+    State(state): State<AppState>,
+    Json(payload): Json<OAuthLoginRequest>,
+) -> impl IntoResponse {
     let user_id = format!("google_user_{}", &payload.code[..payload.code.len().min(8)]);
+
+    {
+        let mut user = state.user_vector.write().await;
+        user.user_id = user_id.clone();
+        user.google_ai_enabled = true;
+        user.google_access_token = Some(format!("ya29.mock_access_token_{}", &payload.code[..payload.code.len().min(8)]));
+        user.updated_at_timestamp = chrono::Utc::now().timestamp();
+    }
+
     match encode_jwt(&user_id, None) {
         Ok(token) => Json(json!({
             "success": true,
             "user_id": user_id,
+            "google_ai_enabled": true,
             "token": token
         })),
         Err(err) => Json(json!({
@@ -214,6 +330,50 @@ async fn google_auth_login(Json(payload): Json<OAuthLoginRequest>) -> impl IntoR
             "message": err
         })),
     }
+}
+
+async fn get_auth_me(
+    State(state): State<AppState>,
+    auth_user: AuthenticatedUser,
+) -> Json<serde_json::Value> {
+    let user = state.user_vector.read().await;
+    let config = &state.config;
+
+    let permissions = vec![
+        "llm:completion".to_string(),
+        "workspace:write".to_string(),
+        "ai_office:full".to_string(),
+    ];
+
+    let llm_providers = json!({
+        "local": {
+            "enabled": matches!(config.provider_mode, crate::core::config::LlmProviderMode::Local),
+            "model": config.ollama_model
+        },
+        "byok": {
+            "enabled": matches!(config.provider_mode, crate::core::config::LlmProviderMode::Byok),
+            "has_anthropic_key": config.anthropic_api_key.is_some(),
+            "has_openai_key": config.openai_api_key.is_some(),
+            "has_gemini_key": config.gemini_api_key.is_some(),
+        },
+        "google_ai": {
+            "enabled": user.google_ai_enabled,
+            "auto_routing_active": user.google_ai_enabled || user.google_access_token.is_some(),
+        },
+        "managed": {
+            "enabled": matches!(config.provider_mode, crate::core::config::LlmProviderMode::Managed)
+        }
+    });
+
+    Json(json!({
+        "success": true,
+        "user_id": auth_user.user_id,
+        "google_ai_enabled": user.google_ai_enabled,
+        "permissions": permissions,
+        "llm_providers": llm_providers,
+        "tokens_used": user.tokens_used,
+        "office_tier": user.office_tier
+    }))
 }
 
 async fn refresh_token(auth_user: AuthenticatedUser) -> impl IntoResponse {
@@ -451,5 +611,102 @@ async fn sync_state(
             "status": "error",
             "message": err
         })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_google_auth_url_endpoint() {
+        let event_bus = TelemetryEventBus::new(100);
+        let config = AppConfig::default();
+        let app_state = AppState::new(config, event_bus);
+
+        let response = google_auth_url(State(app_state.clone())).await;
+        let Json(body) = response;
+        assert_eq!(body["success"], true);
+        assert!(body["url"].as_str().unwrap().contains("accounts.google.com"));
+        assert!(!body["code_verifier"].as_str().unwrap().is_empty());
+
+        let state_str = body["state"].as_str().unwrap();
+        let states = app_state.active_oauth_states.read().await;
+        assert!(states.contains(state_str));
+    }
+
+    #[tokio::test]
+    async fn test_google_auth_callback_endpoint() {
+        let event_bus = TelemetryEventBus::new(100);
+        let config = AppConfig::default();
+        let app_state = AppState::new(config, event_bus);
+
+        let Json(url_body) = google_auth_url(State(app_state.clone())).await;
+        let valid_state = url_body["state"].as_str().unwrap().to_string();
+
+        let payload = GoogleAuthCallbackRequest {
+            code: "mock_auth_code_999".to_string(),
+            state: Some(valid_state),
+            code_verifier: Some("mock_verifier".to_string()),
+            redirect_uri: None,
+        };
+
+        let response = google_auth_callback(State(app_state.clone()), Json(payload)).await;
+        let (status, Json(body)) = response;
+
+        assert_eq!(status, axum::http::StatusCode::OK);
+        assert_eq!(body["success"], true);
+        assert_eq!(body["google_ai_enabled"], true);
+        assert!(body["token"].as_str().unwrap().len() > 10);
+
+        let user = app_state.user_vector.read().await;
+        assert_eq!(user.google_ai_enabled, true);
+        assert!(user.google_access_token.as_ref().unwrap().contains("mock_access_token"));
+    }
+
+    #[tokio::test]
+    async fn test_google_auth_callback_csrf_rejection() {
+        let event_bus = TelemetryEventBus::new(100);
+        let config = AppConfig::default();
+        let app_state = AppState::new(config, event_bus);
+
+        let payload = GoogleAuthCallbackRequest {
+            code: "mock_auth_code_999".to_string(),
+            state: Some("invalid_unregistered_csrf_state".to_string()),
+            code_verifier: Some("mock_verifier".to_string()),
+            redirect_uri: None,
+        };
+
+        let response = google_auth_callback(State(app_state), Json(payload)).await;
+        let (status, Json(body)) = response;
+
+        assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(body["success"], false);
+        assert_eq!(body["message"], "Invalid OAuth State / CSRF Attempt");
+    }
+
+    #[tokio::test]
+    async fn test_get_auth_me_endpoint() {
+        let event_bus = TelemetryEventBus::new(100);
+        let config = AppConfig::default();
+        let app_state = AppState::new(config, event_bus);
+
+        {
+            let mut user = app_state.user_vector.write().await;
+            user.google_ai_enabled = true;
+            user.google_access_token = Some("ya29.mock_token".into());
+        }
+
+        let auth_user = AuthenticatedUser {
+            user_id: "google_user_test123".into(),
+        };
+
+        let response = get_auth_me(State(app_state), auth_user).await;
+        let Json(body) = response;
+
+        assert_eq!(body["success"], true);
+        assert_eq!(body["user_id"], "google_user_test123");
+        assert_eq!(body["google_ai_enabled"], true);
+        assert_eq!(body["llm_providers"]["google_ai"]["enabled"], true);
     }
 }

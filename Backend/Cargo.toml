@@ -28,6 +28,7 @@ uuid = { version = "1.11", features = ["v4", "serde"] }
 # Security & Authentication
 jsonwebtoken = "9.3"
 aes-gcm = "0.10"
+base64 = "0.22"
 hex = "0.4"
 hmac = "0.12"
 sha2 = "0.10"

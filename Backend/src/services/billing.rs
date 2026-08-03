@@ -57,14 +57,14 @@ impl BillingService {
             "checkout.session.completed" | "invoice.payment_succeeded" => {
                 user_vector.coin_balance += 5000;
                 user_vector.tokens_used = user_vector.tokens_used.saturating_sub(100_000);
-                user_vector.workspace_settings["subscription_mode"] = serde_json::json!("managed_pro");
+                user_vector.workspace_settings.subscription_mode = "managed_pro".to_string();
 
                 let msg = format!("Subscription active! Deposited 5,000 bonus coins and granted Managed Pro tier for user {}", user_vector.user_id);
                 info!("{msg}");
                 Ok(msg)
             }
             "customer.subscription.deleted" => {
-                user_vector.workspace_settings["subscription_mode"] = serde_json::json!("byok_free");
+                user_vector.workspace_settings.subscription_mode = "byok_free".to_string();
                 let msg = format!("Subscription cancelled. Downgraded user {} to Free BYOK mode.", user_vector.user_id);
                 info!("{msg}");
                 Ok(msg)
@@ -78,6 +78,7 @@ impl BillingService {
 mod tests {
     use super::*;
     use crate::models::office::OfficeTier;
+    use crate::models::state::WorkspaceSettings;
 
     #[test]
     fn test_stripe_webhook_processing() {
@@ -90,7 +91,12 @@ mod tests {
             equipped_items: vec![],
             office_tier: OfficeTier::Garage,
             tokens_used: 50000,
-            workspace_settings: serde_json::json!({"subscription_mode": "free"}),
+            workspace_settings: WorkspaceSettings {
+                subscription_mode: "free".into(),
+                ..Default::default()
+            },
+            google_ai_enabled: false,
+            google_access_token: None,
         };
 
         let event = StripeEvent {
@@ -102,7 +108,7 @@ mod tests {
         let res = BillingService::handle_webhook_event(event, &mut user);
         assert!(res.is_ok());
         assert_eq!(user.coin_balance, 5500);
-        assert_eq!(user.workspace_settings["subscription_mode"], "managed_pro");
+        assert_eq!(user.workspace_settings.subscription_mode, "managed_pro");
     }
 
     #[test]

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use reqwest::Client;
 use tracing::info;
 use crate::models::office::OfficeTier;
+use crate::models::state::WorkspaceSettings;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserStateVector {
@@ -13,7 +14,11 @@ pub struct UserStateVector {
     pub equipped_items: Vec<String>,
     pub office_tier: OfficeTier,
     pub tokens_used: usize,
-    pub workspace_settings: serde_json::Value,
+    pub workspace_settings: WorkspaceSettings,
+    #[serde(default)]
+    pub google_ai_enabled: bool,
+    #[serde(default)]
+    pub google_access_token: Option<String>,
 }
 
 pub struct CloudSyncDatabase {
@@ -103,7 +108,12 @@ mod tests {
             equipped_items: vec!["desk_cyberpunk_01".into()],
             office_tier: OfficeTier::TechOffice,
             tokens_used: 45000,
-            workspace_settings: serde_json::json!({"theme": "dark_cyber"}),
+            workspace_settings: WorkspaceSettings {
+                theme: "dark_cyber".into(),
+                ..Default::default()
+            },
+            google_ai_enabled: true,
+            google_access_token: None,
         };
 
         let json_str = serde_json::to_string(&state).unwrap();

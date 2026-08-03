@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -9,6 +10,8 @@ use crate::orchestrator::fatigue::FatigueTracker;
 use crate::services::registry::RegistryService;
 use crate::sync::db::UserStateVector;
 
+use crate::models::state::WorkspaceSettings;
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<AppConfig>,
@@ -18,6 +21,7 @@ pub struct AppState {
     pub cosmetics_registry: Arc<CosmeticsRegistry>,
     pub fatigue_tracker: Arc<RwLock<FatigueTracker>>,
     pub user_vector: Arc<RwLock<UserStateVector>>,
+    pub active_oauth_states: Arc<RwLock<HashSet<String>>>,
 }
 
 impl AppState {
@@ -34,7 +38,9 @@ impl AppState {
             equipped_items: vec!["desk_wood_01".into()],
             office_tier: office.tier,
             tokens_used: 0,
-            workspace_settings: serde_json::json!({"theme": "dark"}),
+            workspace_settings: WorkspaceSettings::default(),
+            google_ai_enabled: false,
+            google_access_token: None,
         };
 
         Self {
@@ -45,6 +51,7 @@ impl AppState {
             cosmetics_registry: Arc::new(registry),
             fatigue_tracker: Arc::new(RwLock::new(FatigueTracker::new())),
             user_vector: Arc::new(RwLock::new(initial_vector)),
+            active_oauth_states: Arc::new(RwLock::new(HashSet::new())),
         }
     }
 }

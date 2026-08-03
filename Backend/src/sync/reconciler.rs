@@ -37,6 +37,12 @@ impl StateReconciler {
         let mut unlocked_items: Vec<String> = unlocked_set.into_iter().collect();
         unlocked_items.sort();
 
+        let (google_ai_enabled, google_access_token) = if local.updated_at_timestamp >= remote.updated_at_timestamp {
+            (local.google_ai_enabled, local.google_access_token.clone().or_else(|| remote.google_access_token.clone()))
+        } else {
+            (remote.google_ai_enabled, remote.google_access_token.clone().or_else(|| local.google_access_token.clone()))
+        };
+
         UserStateVector {
             user_id: local.user_id.clone(),
             updated_at_timestamp: latest_ts,
@@ -47,6 +53,8 @@ impl StateReconciler {
             office_tier: tier,
             tokens_used,
             workspace_settings: settings,
+            google_ai_enabled,
+            google_access_token,
         }
     }
 }
@@ -55,6 +63,7 @@ impl StateReconciler {
 mod tests {
     use super::*;
     use crate::models::office::OfficeTier;
+    use crate::models::state::WorkspaceSettings;
 
     #[test]
     fn test_reconciliation_merging() {
@@ -67,7 +76,12 @@ mod tests {
             equipped_items: vec!["desk_wood_01".into()],
             office_tier: OfficeTier::Garage,
             tokens_used: 500,
-            workspace_settings: serde_json::json!({"theme": "dark"}),
+            workspace_settings: WorkspaceSettings {
+                theme: "dark".into(),
+                ..Default::default()
+            },
+            google_ai_enabled: false,
+            google_access_token: None,
         };
 
         let remote = UserStateVector {
@@ -79,7 +93,12 @@ mod tests {
             equipped_items: vec!["desk_cyberpunk_01".into()],
             office_tier: OfficeTier::CoWorkingHub,
             tokens_used: 1200,
-            workspace_settings: serde_json::json!({"theme": "synthwave"}),
+            workspace_settings: WorkspaceSettings {
+                theme: "synthwave".into(),
+                ..Default::default()
+            },
+            google_ai_enabled: true,
+            google_access_token: Some("mock_token".into()),
         };
 
         let merged = StateReconciler::reconcile(&local, &remote);
@@ -89,6 +108,48 @@ mod tests {
         assert_eq!(merged.tokens_used, 1200);
         assert_eq!(merged.office_tier, OfficeTier::CoWorkingHub);
         assert_eq!(merged.unlocked_items, vec!["desk_cyberpunk_01", "desk_wood_01"]);
-        assert_eq!(merged.workspace_settings["theme"], "synthwave");
+        assert_eq!(merged.workspace_settings.theme, "synthwave");
+        assert_eq!(merged.google_ai_enabled, true);
+    }
+
+    #[test]
+    fn test_reconciliation_google_ai_opt_out() {
+        let local = UserStateVector {
+            user_id: "user_1".into(),
+            updated_at_timestamp: 300, // Newer local state where user disabled Google AI
+            xp_points: 100,
+            coin_balance: 200,
+            unlocked_items: vec!["desk_wood_01".into()],
+            equipped_items: vec!["desk_wood_01".into()],
+            office_tier: OfficeTier::Garage,
+            tokens_used: 500,
+            workspace_settings: WorkspaceSettings {
+                theme: "dark".into(),
+                ..Default::default()
+            },
+            google_ai_enabled: false,
+            google_access_token: None,
+        };
+
+        let remote = UserStateVector {
+            user_id: "user_1".into(),
+            updated_at_timestamp: 200, // Older remote state where Google AI was enabled
+            xp_points: 80,
+            coin_balance: 90,
+            unlocked_items: vec!["desk_wood_01".into()],
+            equipped_items: vec!["desk_wood_01".into()],
+            office_tier: OfficeTier::Garage,
+            tokens_used: 400,
+            workspace_settings: WorkspaceSettings {
+                theme: "dark".into(),
+                ..Default::default()
+            },
+            google_ai_enabled: true,
+            google_access_token: Some("old_token".into()),
+        };
+
+        let merged = StateReconciler::reconcile(&local, &remote);
+        assert_eq!(merged.updated_at_timestamp, 300);
+        assert_eq!(merged.google_ai_enabled, false);
     }
 }

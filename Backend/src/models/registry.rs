@@ -62,6 +62,18 @@ impl CosmeticsRegistry {
                     }),
                 },
                 CosmeticItem {
+                    item_id: "desk_mahogany_01".into(),
+                    name: "Executive Mahogany Desk".into(),
+                    category: ItemCategory::Desk,
+                    cost_coins: 450,
+                    required_office_tier: OfficeTier::CoWorkingHub,
+                    passive_perk: Some(PassivePerk {
+                        token_cost_discount_pct: 8.0,
+                        coding_speed_boost_pct: 12.0,
+                        max_retries_bonus: 0,
+                    }),
+                },
+                CosmeticItem {
                     item_id: "skin_hacker_lead".into(),
                     name: "Cyber Hacker Team Lead".into(),
                     category: ItemCategory::Skin,
@@ -71,6 +83,18 @@ impl CosmeticsRegistry {
                         token_cost_discount_pct: 10.0,
                         coding_speed_boost_pct: 15.0,
                         max_retries_bonus: 1,
+                    }),
+                },
+                CosmeticItem {
+                    item_id: "skin_wizard_hat".into(),
+                    name: "Wizard Hat Developer Skin".into(),
+                    category: ItemCategory::Skin,
+                    cost_coins: 600,
+                    required_office_tier: OfficeTier::TechOffice,
+                    passive_perk: Some(PassivePerk {
+                        token_cost_discount_pct: 12.0,
+                        coding_speed_boost_pct: 18.0,
+                        max_retries_bonus: 2,
                     }),
                 },
                 CosmeticItem {
@@ -95,6 +119,18 @@ impl CosmeticsRegistry {
                         token_cost_discount_pct: 15.0,
                         coding_speed_boost_pct: 25.0,
                         max_retries_bonus: 3,
+                    }),
+                },
+                CosmeticItem {
+                    item_id: "decor_arcade_01".into(),
+                    name: "Retro Arcade Cabinet".into(),
+                    category: ItemCategory::Decor,
+                    cost_coins: 400,
+                    required_office_tier: OfficeTier::Garage,
+                    passive_perk: Some(PassivePerk {
+                        token_cost_discount_pct: 5.0,
+                        coding_speed_boost_pct: 5.0,
+                        max_retries_bonus: 1,
                     }),
                 },
             ],

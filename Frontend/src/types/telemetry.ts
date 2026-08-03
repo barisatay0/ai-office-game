@@ -71,9 +71,14 @@ export interface StoreItem {
   category: ItemCategory;
   priceCoins: number;
   perkDescription: string;
+  description?: string;
+  icon?: string;
   isPurchased?: boolean;
   isEquipped?: boolean;
-  icon?: string;
+  minTier?: OfficeTier;
+  effectLabel?: string;
+  effectKey?: string;
+  effectValue?: string;
 }
 
 export interface TierUpgradeInfo {
@@ -83,3 +88,33 @@ export interface TierUpgradeInfo {
   deskSlots: number;
   perk: string;
 }
+
+export interface UserProfile {
+  name: string;
+  email?: string;
+  avatarUrl?: string;
+  githubRepo?: string;
+  githubPat?: string;
+  openaiKey?: string;
+  anthropicKey?: string;
+  ollamaEndpoint?: string;
+  isGuest?: boolean;
+}
+
+export interface WorkspaceAuthConfig {
+  githubRepo?: string;
+  githubPat?: string;
+  openaiKey?: string;
+  anthropicKey?: string;
+  ollamaEndpoint?: string;
+  googleAiEnabled?: boolean;
+}
+
+export interface ToastMessage {
+  id: string;
+  message: string;
+  type: 'coin' | 'xp' | 'burnout' | 'info';
+  timestamp: number;
+}
+
+

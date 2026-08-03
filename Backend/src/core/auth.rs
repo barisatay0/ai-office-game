@@ -10,6 +10,8 @@ use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation}
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
+use sha2::{Digest, Sha256};
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Claims {
     pub sub: String,
@@ -18,11 +20,50 @@ pub struct Claims {
     pub iat: usize,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PkcePair {
+    pub code_verifier: String,
+    pub code_challenge: String,
+    pub code_challenge_method: String,
+}
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+pub fn base64_url_encode(input: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(input)
+}
+
+pub fn generate_pkce_pair() -> PkcePair {
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    let verifier = base64_url_encode(&bytes);
+
+    let mut hasher = Sha256::new();
+    hasher.update(verifier.as_bytes());
+    let hash = hasher.finalize();
+
+    let challenge = base64_url_encode(&hash);
+
+    PkcePair {
+        code_verifier: verifier,
+        code_challenge: challenge,
+        code_challenge_method: "S256".to_string(),
+    }
+}
+
 fn get_jwt_secret() -> Vec<u8> {
     match std::env::var("JWT_SECRET") {
         Ok(s) => s.into_bytes(),
         Err(_) => {
-            tracing::warn!("JWT_SECRET environment variable not set! Using development fallback secret.");
+            #[cfg(not(test))]
+            {
+                let is_prod = std::env::var("APP_ENV").map(|v| v == "production").unwrap_or(false);
+                if is_prod {
+                    tracing::error!("CRITICAL SECURITY VIOLATION: JWT_SECRET environment variable is missing in production mode!");
+                } else {
+                    tracing::error!("JWT_SECRET environment variable not set in configuration! Development fallback secret in use.");
+                }
+            }
             b"ai_office_dynamic_runtime_jwt_secret_key_2026".to_vec()
         }
     }
@@ -37,7 +78,15 @@ fn get_aes_key() -> [u8; 32] {
             return key;
         }
     }
-    tracing::warn!("ENCRYPTION_KEY environment variable not set! Using 32-byte development fallback key.");
+    #[cfg(not(test))]
+    {
+        let is_prod = std::env::var("APP_ENV").map(|v| v == "production").unwrap_or(false);
+        if is_prod {
+            tracing::error!("CRITICAL SECURITY VIOLATION: ENCRYPTION_KEY environment variable is missing in production mode!");
+        } else {
+            tracing::error!("ENCRYPTION_KEY environment variable not set in configuration! 32-byte development key in use.");
+        }
+    }
     *b"0123456789abcdef0123456789abcdef"
 }
 
@@ -163,5 +212,14 @@ mod tests {
 
         let decrypted = decrypt_key_at_rest(&encrypted, None).unwrap();
         assert_eq!(api_key, decrypted);
+    }
+
+    #[test]
+    fn test_pkce_generation() {
+        let pkce = generate_pkce_pair();
+        assert!(!pkce.code_verifier.is_empty());
+        assert!(!pkce.code_challenge.is_empty());
+        assert_eq!(pkce.code_challenge_method, "S256");
+        assert_ne!(pkce.code_verifier, pkce.code_challenge);
     }
 }

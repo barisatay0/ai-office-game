@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
-import { X, GitBranch, AlertCircle, UserCheck, Kanban, RefreshCw } from 'lucide-react';
+import { X, GitBranch, AlertCircle, Kanban, RefreshCw } from 'lucide-react';
 import type { AgentId, IssuePriority, IssueStatus } from '../types/telemetry';
 
-const AGENT_LIST: { id: AgentId; name: string }[] = [
-  { id: 'team_lead', name: 'Team Lead' },
-  { id: 'frontend_dev', name: 'Frontend Dev' },
-  { id: 'backend_dev', name: 'Backend Dev' },
-  { id: 'devops_dev', name: 'DevOps Dev' },
-  { id: 'code_reviewer', name: 'Code Reviewer' },
+const AGENT_LIST: { id: AgentId; name: string; initials: string }[] = [
+  { id: 'team_lead', name: 'Team Lead', initials: 'TL' },
+  { id: 'frontend_dev', name: 'Frontend Dev', initials: 'FE' },
+  { id: 'backend_dev', name: 'Backend Dev', initials: 'BE' },
+  { id: 'devops_dev', name: 'DevOps Dev', initials: 'DO' },
+  { id: 'code_reviewer', name: 'Code Reviewer', initials: 'CR' },
 ];
 
 export const WhiteboardModal: React.FC = () => {
@@ -37,54 +37,54 @@ export const WhiteboardModal: React.FC = () => {
   const getPriorityBadge = (priority: IssuePriority) => {
     switch (priority) {
       case 'URGENT':
-        return <span className="bg-rose-500/20 text-rose-400 border border-rose-500/30 text-[10px] px-2 py-0.5 rounded font-bold">URGENT</span>;
+        return <span className="bg-rose-600 text-white border border-rose-800 text-[10px] px-2 py-0.5 rounded font-black">URGENT</span>;
       case 'HIGH':
-        return <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[10px] px-2 py-0.5 rounded font-bold">HIGH</span>;
+        return <span className="bg-amber-500 text-slate-950 border border-amber-700 text-[10px] px-2 py-0.5 rounded font-black">HIGH</span>;
       case 'MEDIUM':
-        return <span className="bg-sky-500/20 text-sky-400 border border-sky-500/30 text-[10px] px-2 py-0.5 rounded font-semibold">MEDIUM</span>;
+        return <span className="bg-sky-600 text-white border border-sky-800 text-[10px] px-2 py-0.5 rounded font-bold">MEDIUM</span>;
       case 'LOW':
-        return <span className="bg-slate-500/20 text-slate-400 border border-slate-500/30 text-[10px] px-2 py-0.5 rounded font-medium">LOW</span>;
+        return <span className="bg-[#5C3A21] text-[#F5E8C7] border border-[#2A1810] text-[10px] px-2 py-0.5 rounded font-medium">LOW</span>;
     }
   };
 
   const columns: { status: IssueStatus; title: string; color: string }[] = [
-    { status: 'TODO', title: 'To-Do', color: 'border-slate-700 text-slate-300' },
-    { status: 'IN_PROGRESS', title: 'In Progress', color: 'border-sky-500/40 text-sky-400' },
-    { status: 'REVIEW', title: 'Review', color: 'border-amber-500/40 text-amber-400' },
-    { status: 'DONE', title: 'Done', color: 'border-emerald-500/40 text-emerald-400' },
+    { status: 'TODO', title: 'To-Do', color: 'border-[#5C3A21] text-amber-200' },
+    { status: 'IN_PROGRESS', title: 'In Progress', color: 'border-sky-500/60 text-sky-300' },
+    { status: 'REVIEW', title: 'Review', color: 'border-amber-500/60 text-amber-300' },
+    { status: 'DONE', title: 'Done', color: 'border-emerald-500/60 text-emerald-300' },
   ];
 
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1A0E0A]/85 backdrop-blur-md animate-in fade-in duration-200"
     >
-      <div className="relative w-full max-w-6xl h-[85vh] bg-slate-900/90 border border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="relative w-full max-w-6xl h-[85vh] game-panel-wood p-0 flex flex-col overflow-hidden shadow-2xl text-[#FFF8E7]">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/50">
+        <div className="flex items-center justify-between px-6 py-4 border-b-2 border-[#5C3A21] bg-[#2C1A14]/90">
           <div className="flex items-center space-x-3">
-            <div className="p-2 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-indigo-400">
+            <div className="p-2.5 bg-[#5C3A21] border-2 border-[#8B5E3C] rounded-xl text-amber-300">
               <Kanban className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-100 tracking-tight">Interactive Whiteboard & Kanban</h2>
-              <p className="text-xs text-slate-400">Manage issue backlog and assign tasks to AI Office Agents</p>
+              <h2 className="text-lg font-black text-amber-300 tracking-wide">Interactive Whiteboard & Kanban</h2>
+              <p className="text-xs text-[#F5E8C7]/70">Assign tasks to AI agents using tactile avatar chips</p>
             </div>
           </div>
 
           <div className="flex items-center space-x-4">
             {/* Repo Filter Selector */}
-            <div className="flex items-center space-x-2 bg-slate-800/80 border border-slate-700/60 rounded-xl px-3 py-1.5">
-              <GitBranch className="w-4 h-4 text-indigo-400" />
+            <div className="flex items-center space-x-2 bg-[#2C1A14] border-2 border-[#5C3A21] rounded-xl px-3 py-1.5">
+              <GitBranch className="w-4 h-4 text-amber-400" />
               <select
                 value={selectedRepo}
                 onChange={(e) => setSelectedRepo(e.target.value)}
-                className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
+                className="bg-transparent text-xs font-bold text-[#FFF8E7] focus:outline-none cursor-pointer"
               >
-                <option value="ALL" className="bg-slate-900 text-slate-200">All Repositories ({repos.length})</option>
+                <option value="ALL" className="bg-[#2C1A14] text-[#FFF8E7]">All Repositories ({repos.length})</option>
                 {repos.map((r) => (
-                  <option key={r.id} value={r.name} className="bg-slate-900 text-slate-200">
+                  <option key={r.id} value={r.name} className="bg-[#2C1A14] text-[#FFF8E7]">
                     {r.name} ({r.branch})
                   </option>
                 ))}
@@ -93,7 +93,7 @@ export const WhiteboardModal: React.FC = () => {
 
             <button
               onClick={handleRefresh}
-              className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl transition-colors"
+              className="p-2 bg-[#2C1A14] hover:bg-[#5C3A21] text-amber-300 rounded-xl transition-colors border-2 border-[#5C3A21]"
               title="Refresh issues"
             >
               <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
@@ -101,7 +101,7 @@ export const WhiteboardModal: React.FC = () => {
 
             <button
               onClick={closeModal}
-              className="p-2 bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 rounded-xl transition-colors"
+              className="p-2 bg-[#2C1A14] hover:bg-rose-950/60 text-[#F5E8C7]/70 hover:text-rose-300 rounded-xl transition-colors border-2 border-[#5C3A21]"
             >
               <X className="w-5 h-5" />
             </button>
@@ -109,19 +109,19 @@ export const WhiteboardModal: React.FC = () => {
         </div>
 
         {/* Kanban Board Grid */}
-        <div className="flex-1 p-6 grid grid-cols-1 md:grid-cols-4 gap-4 overflow-y-auto bg-slate-950/40">
+        <div className="flex-1 p-5 grid grid-cols-1 md:grid-cols-4 gap-4 overflow-y-auto bg-[#2C1A14]/40">
           {columns.map((col) => {
             const colIssues = filteredIssues.filter((i) => i.status === col.status);
 
             return (
               <div
                 key={col.status}
-                className="flex flex-col bg-slate-900/60 border border-slate-800/80 rounded-xl p-3 h-full"
+                className="flex flex-col bg-[#2C1A14]/90 border-2 border-[#5C3A21] rounded-2xl p-3 h-full"
               >
                 {/* Column Header */}
-                <div className={`flex items-center justify-between pb-3 border-b border-slate-800 mb-3 ${col.color}`}>
-                  <span className="font-bold text-xs uppercase tracking-wider">{col.title}</span>
-                  <span className="bg-slate-800 text-slate-300 text-xs px-2 py-0.5 rounded-full font-mono font-semibold">
+                <div className={`flex items-center justify-between pb-3 border-b-2 border-[#5C3A21] mb-3 ${col.color}`}>
+                  <span className="font-extrabold text-xs uppercase tracking-wider">{col.title}</span>
+                  <span className="bg-[#5C3A21] text-amber-200 text-xs px-2.5 py-0.5 rounded-full font-mono font-black border border-[#8B5E3C]">
                     {colIssues.length}
                   </span>
                 </div>
@@ -129,50 +129,60 @@ export const WhiteboardModal: React.FC = () => {
                 {/* Cards List */}
                 <div className="flex-1 space-y-3 overflow-y-auto pr-1">
                   {colIssues.length === 0 ? (
-                    <div className="h-32 flex items-center justify-center text-xs text-slate-600 border border-dashed border-slate-800 rounded-lg">
+                    <div className="h-32 flex items-center justify-center text-xs text-[#F5E8C7]/40 border-2 border-dashed border-[#5C3A21]/60 rounded-xl">
                       No issues
                     </div>
                   ) : (
                     colIssues.map((issue) => (
                       <div
                         key={issue.id}
-                        className="p-3.5 bg-slate-800/70 hover:bg-slate-800 border border-slate-700/60 hover:border-indigo-500/40 rounded-xl shadow-lg transition-all space-y-2.5"
+                        className="game-panel-parchment p-3.5 space-y-2.5 text-[#2C1A14] transition-all hover:scale-[1.01]"
                       >
                         <div className="flex items-start justify-between">
-                          <span className="text-[11px] font-mono text-indigo-400 font-semibold">#{issue.id}</span>
+                          <span className="text-[11px] font-mono text-[#5C3A21] font-black">#{issue.id}</span>
                           {getPriorityBadge(issue.priority)}
                         </div>
 
-                        <h4 className="text-xs font-bold text-slate-100 leading-snug">{issue.title}</h4>
-                        <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">{issue.description}</p>
+                        <h4 className="text-xs font-black text-[#2C1A14] leading-snug">{issue.title}</h4>
+                        <p className="text-[11px] text-[#5C3A21] line-clamp-2 leading-relaxed font-medium">{issue.description}</p>
 
-                        <div className="text-[10px] text-slate-500 font-mono truncate">
+                        <div className="text-[10px] text-[#8B5E3C] font-mono truncate">
                           repo: {issue.repo}
                         </div>
 
-                        {/* Attempt Tracker & Agent Assignment Selector */}
-                        <div className="pt-2 border-t border-slate-700/50 flex items-center justify-between">
+                        {/* Attempt Tracker & Tactile Avatar Chips */}
+                        <div className="pt-2 border-t border-[#8B5E3C]/30 space-y-1.5">
                           {issue.attemptCount !== undefined && (
-                            <div className="flex items-center space-x-1 text-[10px] text-slate-400">
-                              <AlertCircle className="w-3 h-3 text-amber-400" />
+                            <div className="flex items-center space-x-1 text-[10px] text-[#5C3A21] font-bold">
+                              <AlertCircle className="w-3 h-3 text-amber-700" />
                               <span>Attempts: {issue.attemptCount}/{issue.maxAttempts || 3}</span>
                             </div>
                           )}
 
-                          <div className="flex items-center space-x-1">
-                            <UserCheck className="w-3 h-3 text-slate-400" />
-                            <select
-                              value={issue.assignedAgent || ''}
-                              onChange={(e) => assignIssue(issue.id, e.target.value as AgentId)}
-                              className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[10px] text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer"
-                            >
-                              <option value="" disabled>Unassigned</option>
-                              {AGENT_LIST.map((agent) => (
-                                <option key={agent.id} value={agent.id}>
-                                  {agent.name}
-                                </option>
-                              ))}
-                            </select>
+                          <div className="space-y-1">
+                            <span className="text-[10px] font-extrabold text-[#3D251E] uppercase block">
+                              Assign Agent:
+                            </span>
+                            <div className="flex items-center space-x-1">
+                              {AGENT_LIST.map((agent) => {
+                                const isAssigned = issue.assignedAgent === agent.id;
+                                return (
+                                  <button
+                                    key={agent.id}
+                                    type="button"
+                                    onClick={() => assignIssue(issue.id, agent.id)}
+                                    title={`Assign to ${agent.name}`}
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-black border transition-all ${
+                                      isAssigned
+                                        ? 'bg-amber-500 text-[#1A0E0A] border-amber-700 shadow-md scale-105 ring-2 ring-amber-400'
+                                        : 'bg-[#2C1A14] text-[#F5E8C7] border-[#5C3A21] hover:border-amber-500 hover:text-amber-300'
+                                    }`}
+                                  >
+                                    {agent.initials}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
                       </div>

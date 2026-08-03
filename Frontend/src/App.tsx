@@ -4,6 +4,8 @@ import { HUD } from './components/HUD';
 import { WhiteboardModal } from './components/WhiteboardModal';
 import { StoreModal } from './components/StoreModal';
 import { AgentModal } from './components/AgentModal';
+import { AuthModal } from './components/AuthModal';
+import { ToastContainer } from './components/ToastContainer';
 import { wsClient } from './network/wsClient';
 import { useAppStore } from './store/useAppStore';
 
@@ -15,44 +17,58 @@ export function App() {
     };
   }, []);
 
+  const handleGoogleCallback = useAppStore((state) => state.handleGoogleCallback);
   const openWhiteboardModal = useAppStore((state) => state.openWhiteboardModal);
   const openStoreModal = useAppStore((state) => state.openStoreModal);
-  const inspectAgent = useAppStore((state) => state.inspectAgent);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    if (code && state) {
+      handleGoogleCallback(code, state);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, [handleGoogleCallback]);
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-slate-950">
+    <main className="relative w-screen h-screen overflow-hidden bg-[#1A0E0A]">
+      {/* Auth & Welcome Overlay */}
+      <AuthModal />
+
       {/* Top Overlay HUD */}
       <HUD />
 
       {/* Phaser 3 Isometric Office Scene Canvas */}
       <PhaserContainer />
 
-      {/* Phase 2 Interactive Modals */}
+      {/* Floating Reward Toast Container */}
+      <ToastContainer />
+
+      {/* Interactive Modals */}
       <WhiteboardModal />
       <StoreModal />
       <AgentModal />
 
       {/* Bottom Floating Quick Hint Bar */}
-      <div className="fixed bottom-4 right-4 z-40 flex items-center space-x-2 bg-slate-900/80 backdrop-blur-md border border-slate-800 p-2 rounded-xl text-xs text-slate-400">
-        <span className="px-2 py-1 bg-slate-800 rounded text-slate-300 font-mono">Click Whiteboard: Kanban</span>
-        <span className="px-2 py-1 bg-slate-800 rounded text-slate-300 font-mono">Click Desk: God Mode</span>
+      <div className="fixed bottom-3 right-3 z-40 flex items-center space-x-2 bg-[#3D251E] border-4 border-[#2A1810] shadow-[0_5px_0_#1A0E0A] p-2 px-3 rounded-2xl text-xs text-[#FFF8E7]">
+        <span className="px-2.5 py-1 bg-[#2C1A14] border border-[#5C3A21] rounded-lg text-amber-300 font-mono text-[11px] font-bold">
+          📌 Click Whiteboard: Kanban
+        </span>
+        <span className="px-2.5 py-1 bg-[#2C1A14] border border-[#5C3A21] rounded-lg text-amber-300 font-mono text-[11px] font-bold">
+          ⚡ Click Desk: God Mode
+        </span>
         <button
           onClick={openWhiteboardModal}
-          className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded transition-colors"
+          className="btn-game py-1 px-2.5 text-xs"
         >
           Whiteboard
         </button>
         <button
           onClick={openStoreModal}
-          className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white font-medium rounded transition-colors"
+          className="btn-game-amber py-1 px-2.5 text-xs"
         >
           Store
-        </button>
-        <button
-          onClick={() => inspectAgent('backend_dev')}
-          className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white font-medium rounded transition-colors"
-        >
-          Inspect Overheated Agent
         </button>
       </div>
     </main>
