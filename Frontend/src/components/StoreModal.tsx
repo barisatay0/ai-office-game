@@ -4,7 +4,8 @@ import {
   X, ShoppingBag, Coins, Sparkles, Building2,
   CheckCircle2, ArrowRight, Lock, Info, Zap, TrendingUp,
 } from 'lucide-react';
-import type { ItemCategory, OfficeTier, StoreItem } from '../types/telemetry';
+import type { ItemCategory, OfficeTier, StoreItem } from '../types';
+import { RecruitmentModal } from './RecruitmentModal';
 
 // ─── Static Config ─────────────────────────────────────────────────────────────
 
@@ -14,6 +15,7 @@ const CATEGORIES: { id: ItemCategory; label: string; emoji: string }[] = [
   { id: 'GADGET', label: 'Gadgets',  emoji: '⚙️' },
   { id: 'PET',    label: 'Pets',     emoji: '🐾' },
   { id: 'DECOR',  label: 'Decor',    emoji: '🎨' },
+  { id: 'TEAM' as any,   label: 'Team',     emoji: '👥' },
 ];
 
 const TIER_DATA: Record<OfficeTier, { label: string; costCoins: number; slots: number; perk: string }> = {
@@ -62,7 +64,7 @@ function ItemDetailPanel({
     <div className="h-full flex flex-col">
       <div className="flex items-center justify-between mb-4">
         <span className="text-[10px] text-[#F5E8C7]/60 uppercase font-bold tracking-widest">Item Details</span>
-        <button onClick={onClose} className="p-1 text-[#F5E8C7]/50 hover:text-[#FFF8E7] transition-colors">
+        <button aria-label="Close" onClick={onClose} className="p-1 text-[#F5E8C7]/50 hover:text-[#FFF8E7] transition-colors">
           <X className="w-4 h-4" />
         </button>
       </div>
@@ -260,6 +262,8 @@ export const StoreModal: React.FC = () => {
   const isOpen            = useAppStore((s) => s.isStoreOpen);
   const closeModal        = useAppStore((s) => s.closeStoreModal);
   const storeItems        = useAppStore((s) => s.storeItemRegistry);
+  const employees         = useAppStore((s) => s.employees);
+  const fireEmployee      = useAppStore((s) => s.fireEmployee);
   const coinBalance       = useAppStore((s) => s.coinBalance);
   const currentTier       = useAppStore((s) => s.officeTier);
   const purchaseItem      = useAppStore((s) => s.purchaseStoreItem);
@@ -267,8 +271,9 @@ export const StoreModal: React.FC = () => {
   const upgradeOfficeTier = useAppStore((s) => s.upgradeOfficeTier);
   const addToast          = useAppStore((s) => s.addToast);
 
-  const [activeCategory, setActiveCategory] = useState<ItemCategory>('DESK');
+  const [activeCategory, setActiveCategory] = useState<ItemCategory | 'TEAM'>('DESK');
   const [selectedId, setSelectedId]         = useState<string | null>(null);
+  const [showRecruitment, setShowRecruitment] = useState(false);
 
   if (!isOpen) return null;
 
@@ -316,7 +321,7 @@ export const StoreModal: React.FC = () => {
               <span className="text-xs text-amber-300/70 font-bold">Gold</span>
               <span className="text-base font-black text-amber-200 font-mono">{coinBalance.toLocaleString()}</span>
             </div>
-            <button onClick={closeModal}
+            <button aria-label="Close" onClick={closeModal}
               className="p-2 bg-[#2C1A14] hover:bg-rose-950/60 text-[#F5E8C7]/70 hover:text-rose-300 rounded-xl transition-colors border-2 border-[#5C3A21]">
               <X className="w-5 h-5" />
             </button>
@@ -355,9 +360,38 @@ export const StoreModal: React.FC = () => {
               </span>
             </div>
 
-            {/* Item grid */}
+
+            {/* Item grid / Team view */}
             <div className="flex-1 overflow-y-auto p-5">
-              {filteredItems.length === 0 ? (
+              {activeCategory === 'TEAM' ? (
+                <div className="space-y-4">
+                  <div className="flex justify-between items-center mb-4">
+                    <h3 className="text-sm font-black text-amber-300">Active Roster ({Object.keys(employees).length})</h3>
+                    <button onClick={() => setShowRecruitment(true)} className="px-4 py-2 btn-game-amber text-xs font-black rounded-lg">
+                      Recruit New Talent
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {Object.values(employees).map(emp => (
+                      <div key={emp.id} className="bg-[#2C1A14] border-2 border-[#5C3A21] rounded-2xl p-4 flex flex-col justify-between">
+                        <div>
+                          <div className="flex justify-between items-start mb-2">
+                            <span className="text-3xl">{emp.emoji}</span>
+                            <span className="text-[10px] bg-[#3D251E] text-amber-300 px-2 py-0.5 rounded font-bold uppercase">{emp.role.replace('_', ' ')}</span>
+                          </div>
+                          <div className="font-black text-[#FFF8E7] text-sm">{emp.displayName}</div>
+                          <div className="text-[10px] text-[#F5E8C7]/60 mt-1 uppercase">{emp.personality} • {emp.motivation}</div>
+                          <div className="text-xs text-emerald-400 mt-2 font-bold">Salary: 🪙 {emp.salary}</div>
+                        </div>
+                        <button onClick={() => { if (window.confirm(`Are you sure you want to let go of ${emp.displayName}?`)) fireEmployee(emp.id); }} className="mt-4 px-3 py-1.5 bg-rose-950/40 hover:bg-rose-900 border border-rose-900 rounded text-rose-300 text-xs font-bold transition-colors">
+                          Let Go
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  {showRecruitment && <RecruitmentModal onClose={() => setShowRecruitment(false)} />}
+                </div>
+              ) : filteredItems.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-40 text-[#F5E8C7]/40 space-y-2">
                   <span className="text-4xl">📭</span>
                   <p className="text-sm font-bold">No items in this category</p>

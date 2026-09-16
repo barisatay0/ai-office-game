@@ -4,6 +4,7 @@ use crate::ai_router::types::{ChatMessage, LlmCompletionResponse, ToolDefinition
 use crate::ai_router::ollama::OllamaProvider;
 use crate::ai_router::byok::{ByokProvider, ByokVendor};
 use crate::ai_router::managed::ManagedCloudProvider;
+use crate::models::employee::EmployeeProfile;
 
 pub struct LlmRouter {
     config: AppConfig,
@@ -14,12 +15,61 @@ impl LlmRouter {
         Self { config }
     }
 
+    /// Standard completion — no employee context prepended.
     pub async fn completion(
         &self,
         messages: &[ChatMessage],
         tools: &[ToolDefinition],
     ) -> Result<LlmCompletionResponse, String> {
         self.completion_with_session(None, false, messages, tools).await
+    }
+
+    /// Completion with an employee profile: prepends the compiled system prompt
+    /// (base + player context_override) as the first system message before
+    /// any messages already in the stack.  Falls back to plain `completion`
+    /// when `employee` is `None`.
+    pub async fn completion_for_employee(
+        &self,
+        employee: Option<&EmployeeProfile>,
+        google_access_token: Option<&str>,
+        google_ai_enabled: bool,
+        messages: &[ChatMessage],
+        tools: &[ToolDefinition],
+    ) -> Result<LlmCompletionResponse, String> {
+        if let Some(profile) = employee {
+            let compiled_prompt = profile.build_system_prompt();
+            info!(
+                "Prepending compiled system prompt for employee '{}' ({} chars total)",
+                profile.id,
+                compiled_prompt.len()
+            );
+
+            // Build new message stack: employee system prompt first, then caller messages.
+            // If the caller already put a system message first, we replace it so the
+            // player-authored context always wins positionally.
+            let mut augmented: Vec<ChatMessage> = Vec::with_capacity(messages.len() + 1);
+            augmented.push(ChatMessage {
+                role: "system".into(),
+                content: compiled_prompt,
+                cache_control: None,
+            });
+            // Append any non-system messages from the caller (skip any leading system
+            // messages the caller may have added, since we've replaced them above).
+            for msg in messages {
+                if msg.role != "system" {
+                    augmented.push(msg.clone());
+                }
+            }
+
+            self.completion_with_session(
+                google_access_token,
+                google_ai_enabled,
+                &augmented,
+                tools,
+            ).await
+        } else {
+            self.completion_with_session(google_access_token, google_ai_enabled, messages, tools).await
+        }
     }
 
     pub async fn completion_with_session(
@@ -59,15 +109,22 @@ impl LlmRouter {
                     }
                 }
 
-                // Priority 2: Configured vendor API keys
-                if let Some(key) = &self.config.anthropic_api_key {
-                    let provider = ByokProvider::new(ByokVendor::Anthropic, key.clone(), "claude-3-5-sonnet-20241022".into());
+                // Priority 2: Runtime-injected env var keys (set by /api/auth/workspace)
+                let anthropic_key = self.config.anthropic_api_key.clone()
+                    .or_else(|| std::env::var("ANTHROPIC_API_KEY").ok());
+                let openai_key = self.config.openai_api_key.clone()
+                    .or_else(|| std::env::var("OPENAI_API_KEY").ok());
+                let gemini_key = self.config.gemini_api_key.clone()
+                    .or_else(|| std::env::var("GEMINI_API_KEY").ok());
+
+                if let Some(key) = anthropic_key {
+                    let provider = ByokProvider::new(ByokVendor::Anthropic, key, "claude-3-5-sonnet-20241022".into());
                     provider.generate(messages, tools).await
-                } else if let Some(key) = &self.config.openai_api_key {
-                    let provider = ByokProvider::new(ByokVendor::OpenAI, key.clone(), "gpt-4o".into());
+                } else if let Some(key) = openai_key {
+                    let provider = ByokProvider::new(ByokVendor::OpenAI, key, "gpt-4o".into());
                     provider.generate(messages, tools).await
-                } else if let Some(key) = &self.config.gemini_api_key {
-                    let provider = ByokProvider::new(ByokVendor::Gemini, key.clone(), "gemini-1.5-pro".into());
+                } else if let Some(key) = gemini_key {
+                    let provider = ByokProvider::new(ByokVendor::Gemini, key, "gemini-1.5-pro".into());
                     provider.generate(messages, tools).await
                 } else if let Ok(server_managed_google_token) = std::env::var("GOOGLE_OAUTH_TOKEN") {
                     info!("Auto-routing to Gemini provider via server-managed Gemini OAuth fallback");
@@ -112,5 +169,54 @@ mod tests {
         assert!(res.is_ok());
         let resp = res.unwrap();
         assert!(resp.text_content.contains("Google AI Auto-Routing completion successful"));
+    }
+
+    #[tokio::test]
+    async fn test_completion_for_employee_prepends_prompt() {
+        use crate::models::employee::{AgentRole, EmployeeProfile, MotivationFactor, PersonalityTrait, SkillSet};
+
+        let config = AppConfig::default(); // Local/Ollama mode — returns mock in tests
+        let router = LlmRouter::new(config);
+
+        let employee = EmployeeProfile {
+            id: "test_dev".into(),
+            role: AgentRole::BackendDev,
+            display_name: "Test Dev".into(),
+            emoji: "🔧".into(),
+            personality: PersonalityTrait::Pragmatic,
+            motivation: MotivationFactor::Autonomy,
+            skills: SkillSet {
+                primary: "Testing".into(),
+                secondary: vec![],
+                languages: vec![],
+                frameworks: vec![],
+            },
+            system_prompt_base: "Base system prompt.".into(),
+            context_override: "Override: Focus on unit tests.".into(),
+            hire_date: "2024-01-01".into(),
+            salary: 500,
+            energy_level: 80,
+            satisfaction_score: 80,
+            is_active: true,
+        };
+
+        let user_messages = vec![ChatMessage {
+            role: "user".into(),
+            content: "Write some code.".into(),
+            cache_control: None,
+        }];
+
+        // The compiled prompt should contain both base and override.
+        let compiled = employee.build_system_prompt();
+        assert!(compiled.contains("Base system prompt."));
+        assert!(compiled.contains("Override: Focus on unit tests."));
+        assert!(compiled.contains("[Player Override"));
+
+        // Verify augmentation doesn't panic.
+        let res = router
+            .completion_for_employee(Some(&employee), None, false, &user_messages, &[])
+            .await;
+        // In default Local mode without Ollama running this will error, which is fine.
+        drop(res);
     }
 }

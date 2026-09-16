@@ -14,6 +14,7 @@ import {
   Settings,
   Rocket,
   ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 
 const GithubIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
@@ -37,13 +38,16 @@ export const AuthModal: React.FC = () => {
   const loginWithGoogle = useAppStore((state) => state.loginWithGoogle);
   const loginWithWorkspace = useAppStore((state) => state.loginWithWorkspace);
 
+
   // Form & Collapsible Accordion State
-  const [githubRepo, setGithubRepo] = useState('ai-office-engine/backend');
+  const [githubRepo, setGithubRepo] = useState(localStorage.getItem('ai_office_githubRepo') || 'ai-office-engine/backend');
   const [githubPat, setGithubPat] = useState('');
   const [openaiKey, setOpenaiKey] = useState('');
   const [anthropicKey, setAnthropicKey] = useState('');
-  const [ollamaEndpoint, setOllamaEndpoint] = useState('http://localhost:11434');
+  const [ollamaEndpoint, setOllamaEndpoint] = useState(localStorage.getItem('ai_office_ollamaEndpoint') || 'http://localhost:11434');
   const [isGoogleConnecting, setIsGoogleConnecting] = useState(false);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [testResult, setTestResult] = useState<'SUCCESS' | 'ERROR' | null>(null);
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'workspace' | 'byok'>('workspace');
 
@@ -56,6 +60,34 @@ export const AuthModal: React.FC = () => {
       if (userProfile.ollamaEndpoint) setOllamaEndpoint(userProfile.ollamaEndpoint);
     }
   }, [userProfile]);
+
+  const handleTestConnection = async () => {
+    setIsTestingConnection(true);
+    setTestResult(null);
+    try {
+      const res = await fetch(`${import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8080/api'}/workspace/repos`, {
+        headers: githubPat ? { 'Authorization': `Bearer ${githubPat}` } : undefined
+      });
+      if (res.ok) {
+        setTestResult('SUCCESS');
+        localStorage.setItem('ai_office_githubRepo', githubRepo);
+      } else {
+        setTestResult('ERROR');
+      }
+    } catch {
+      setTestResult('ERROR');
+    } finally {
+      setIsTestingConnection(false);
+    }
+  };
+
+  const getActiveProvider = () => {
+    if (googleAiEnabled) return 'Gemini';
+    if (openaiKey) return 'BYOK OpenAI';
+    if (ollamaEndpoint && ollamaEndpoint !== 'http://localhost:11434') return 'Ollama';
+    return 'Guest / Mocked';
+  };
+
 
   if (!isAuthModalOpen) return null;
 
@@ -70,6 +102,8 @@ export const AuthModal: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    localStorage.setItem('ai_office_githubRepo', githubRepo);
+    localStorage.setItem('ai_office_ollamaEndpoint', ollamaEndpoint);
     await loginWithWorkspace({
       githubRepo,
       githubPat,
@@ -170,6 +204,11 @@ export const AuthModal: React.FC = () => {
           </div>
 
           {/* ⚙️ Advanced Workspace Settings Collapsible Accordion */}
+          <div className="flex justify-center mb-2">
+            <span className="text-[10px] font-black uppercase bg-[#2C1A14] text-amber-200/70 border border-[#5C3A21] px-2 py-0.5 rounded-full">
+              Active Provider: {getActiveProvider()}
+            </span>
+          </div>
           <div className="border-t-2 border-[#5C3A21]/60 pt-4">
             <button
               type="button"
@@ -244,6 +283,20 @@ export const AuthModal: React.FC = () => {
                           placeholder="ghp_xxxxxxxxxxxxxxxx"
                           className="w-full bg-[#FDF6E2] border-2 border-[#8B5E3C] rounded-lg px-3 py-2 text-xs font-mono text-[#2C1A14] focus:outline-none focus:border-[#3D251E]"
                         />
+                      </div>
+
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={handleTestConnection}
+                          disabled={isTestingConnection}
+                          className="w-full py-2 bg-[#1A0E0A] hover:bg-[#2A1810] border border-[#5C3A21] rounded-lg text-xs font-bold text-amber-300 transition-colors flex items-center justify-center space-x-2"
+                        >
+                          {isTestingConnection ? <div className="w-3.5 h-3.5 border-2 border-amber-300 border-t-transparent rounded-full animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                          <span>Test Connection</span>
+                        </button>
+                        {testResult === 'SUCCESS' && <p className="text-emerald-400 text-[10px] text-center mt-1 font-bold">Connection successful!</p>}
+                        {testResult === 'ERROR' && <p className="text-rose-400 text-[10px] text-center mt-1 font-bold">Connection failed. Using fallback mocks.</p>}
                       </div>
                     </div>
                   )}

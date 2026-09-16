@@ -1,8 +1,8 @@
 use std::net::SocketAddr;
 use axum::{
-    extract::{State, Json},
+    extract::{State, Json, Path},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, post, patch},
     Router,
 };
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,21 @@ pub struct RestAgentRequest {
     pub lounge_item: String,
 }
 
+/// PATCH /api/employees/{id}/context — player-authored context override.
+#[derive(Debug, Deserialize)]
+pub struct ContextOverrideRequest {
+    pub context_override: String,
+}
+
+/// POST /api/auth/workspace — persists BYOK credentials into live config.
+#[derive(Debug, Deserialize)]
+pub struct WorkspaceCredentialsRequest {
+    pub github_pat: Option<String>,
+    pub openai_key: Option<String>,
+    pub anthropic_key: Option<String>,
+    pub ollama_endpoint: Option<String>,
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 1. Initialize Logging
@@ -112,6 +127,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/auth/google/callback", post(google_auth_callback))
         .route("/api/auth/refresh", post(refresh_token))
         .route("/api/auth/me", get(get_auth_me))
+        .route("/api/auth/workspace", post(workspace_credentials))
+        // Employee Registry Endpoints
+        .route("/api/employees", get(list_employees).post(add_employee))
+        .route("/api/employees/{id}", get(get_employee).delete(delete_employee))
+        .route("/api/employees/{id}/context", patch(patch_employee_context))
+        // Workspace Endpoints
+        .route("/api/workspace/repos", get(get_workspace_repos))
+        .route("/api/workspace/issues", get(get_workspace_issues).post(create_workspace_issue))
+        .route("/api/workspace/issues/assign", post(assign_workspace_issue))
+        .route("/api/workspace/issues/{id}/status", patch(update_workspace_issue_status))
         // Task Orchestration Routes
         .route("/api/v1/task", post(trigger_task))
         .route("/api/v1/sync", post(sync_state))
@@ -582,6 +607,110 @@ async fn rest_agent(
     }))
 }
 
+async fn list_employees(
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    let registry = state.employee_registry.read().await;
+    let employees: Vec<_> = registry.values().collect();
+    Json(json!({
+        "success": true,
+        "employees": employees
+    }))
+}
+
+async fn get_employee(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let registry = state.employee_registry.read().await;
+    match registry.get(&id) {
+        Some(profile) => Json(json!({ "success": true, "employee": profile })),
+        None => Json(json!({ "success": false, "message": format!("Employee '{}' not found.", id) })),
+    }
+}
+
+async fn patch_employee_context(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(payload): Json<ContextOverrideRequest>,
+) -> impl IntoResponse {
+    let mut registry = state.employee_registry.write().await;
+    match registry.get_mut(&id) {
+        Some(profile) => {
+            profile.context_override = payload.context_override.clone();
+            let preview = profile.build_system_prompt();
+            info!("Context override updated for employee '{}' ({} chars)", id, payload.context_override.len());
+            Json(json!({
+                "success": true,
+                "message": format!("Context override updated for '{}'.", id),
+                "compiled_prompt_preview": preview
+            }))
+        }
+        None => Json(json!({
+            "success": false,
+            "message": format!("Employee '{}' not found.", id)
+        })),
+    }
+}
+
+async fn workspace_credentials(
+    State(state): State<AppState>,
+    Json(payload): Json<WorkspaceCredentialsRequest>,
+) -> impl IntoResponse {
+    // Mutate live AppConfig via Arc interior-mutability pattern.
+    // We rewrite the relevant option fields on the Arc<AppConfig> clone.
+    // Because AppConfig is wrapped in Arc (not Arc<RwLock>), we update
+    // the mutable parts that affect routing by writing to user_vector
+    // and using env var overrides for the router to pick up at next call.
+    if let Some(ref pat) = payload.github_pat {
+        if !pat.is_empty() {
+            // Store as environment variable so subsequent git ops pick it up.
+            std::env::set_var("GITHUB_TOKEN", pat);
+            info!("BYOK: GitHub PAT configured.");
+        }
+    }
+    if let Some(ref key) = payload.openai_key {
+        if !key.is_empty() {
+            std::env::set_var("OPENAI_API_KEY", key);
+            std::env::set_var("LLM_PROVIDER_MODE", "byok");
+            info!("BYOK: OpenAI key configured. Provider mode set to BYOK.");
+        }
+    }
+    if let Some(ref key) = payload.anthropic_key {
+        if !key.is_empty() {
+            std::env::set_var("ANTHROPIC_API_KEY", key);
+            std::env::set_var("LLM_PROVIDER_MODE", "byok");
+            info!("BYOK: Anthropic key configured. Provider mode set to BYOK.");
+        }
+    }
+    if let Some(ref endpoint) = payload.ollama_endpoint {
+        if !endpoint.is_empty() {
+            std::env::set_var("OLLAMA_URL", endpoint);
+            std::env::set_var("LLM_PROVIDER_MODE", "local");
+            info!("BYOK: Ollama endpoint configured at {}.", endpoint);
+        }
+    }
+
+    // Persist into user_vector settings for session awareness.
+    {
+        let mut user = state.user_vector.write().await;
+        if payload.github_pat.as_deref().is_some_and(|p| !p.is_empty()) {
+            user.workspace_settings.auto_sync_enabled = true;
+        }
+        user.updated_at_timestamp = chrono::Utc::now().timestamp();
+    }
+
+    Json(json!({
+        "success": true,
+        "message": "Workspace credentials accepted and applied to active session.",
+        "provider_mode": std::env::var("LLM_PROVIDER_MODE").unwrap_or_else(|_| "local".into()),
+        "has_github_pat": payload.github_pat.as_deref().is_some_and(|k| !k.is_empty()),
+        "has_openai_key": payload.openai_key.as_deref().is_some_and(|k| !k.is_empty()),
+        "has_anthropic_key": payload.anthropic_key.as_deref().is_some_and(|k| !k.is_empty()),
+        "has_ollama_endpoint": payload.ollama_endpoint.as_deref().is_some_and(|k| !k.is_empty()),
+    }))
+}
+
 async fn sync_state(
     State(state): State<AppState>,
     Json(local_vector): Json<UserStateVector>,
@@ -613,6 +742,132 @@ async fn sync_state(
         })),
     }
 }
+
+
+// --- Phase 3: Employee & Workspace Endpoints ---
+
+#[derive(Debug, Deserialize)]
+pub struct CreateIssuePayload {
+    pub title: String,
+    pub description: String,
+    pub priority: String,
+    pub repo: String,
+    #[serde(rename = "assignedAgent")]
+    pub assigned_agent: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AssignIssuePayload {
+    pub issue_id: u64,
+    pub agent_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateIssueStatusPayload {
+    pub status: String,
+}
+
+async fn get_workspace_repos(
+    State(_state): State<AppState>,
+) -> impl IntoResponse {
+    let token = std::env::var("GITHUB_TOKEN").ok();
+    if let Some(_tok) = token {
+        // We'll mock the repo list for now
+    }
+    
+    // Mock data matching Frontend's Repository interface
+    Json(json!([
+        {
+            "id": "repo_1",
+            "name": "ai-office-game",
+            "branch": "main",
+            "openIssueCount": 5
+        },
+        {
+            "id": "repo_2",
+            "name": "gemini-api-wrapper",
+            "branch": "develop",
+            "openIssueCount": 2
+        }
+    ]))
+}
+
+async fn get_workspace_issues(
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    let issues = state.workspace_issues.read().await;
+    Json(json!(&*issues))
+}
+
+async fn create_workspace_issue(
+    State(state): State<AppState>,
+    Json(payload): Json<CreateIssuePayload>,
+) -> impl IntoResponse {
+    let mut issues = state.workspace_issues.write().await;
+    let new_id = (issues.len() as u64) + 1;
+    let new_issue = crate::models::workspace::WorkspaceIssue {
+        id: new_id,
+        title: payload.title,
+        description: payload.description,
+        status: "TODO".into(),
+        priority: payload.priority,
+        repo: payload.repo,
+        assigned_agent: payload.assigned_agent,
+        attempt_count: Some(0),
+        max_attempts: Some(3),
+    };
+    issues.push(new_issue.clone());
+    Json(json!({ "success": true, "issue": new_issue }))
+}
+
+async fn assign_workspace_issue(
+    State(state): State<AppState>,
+    Json(payload): Json<AssignIssuePayload>,
+) -> impl IntoResponse {
+    let mut issues = state.workspace_issues.write().await;
+    if let Some(issue) = issues.iter_mut().find(|i| i.id == payload.issue_id) {
+        issue.assigned_agent = Some(payload.agent_id.clone());
+        Json(json!({ "success": true, "issue": issue.clone() }))
+    } else {
+        Json(json!({ "success": false, "message": "Issue not found" }))
+    }
+}
+
+async fn update_workspace_issue_status(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+    Json(payload): Json<UpdateIssueStatusPayload>,
+) -> impl IntoResponse {
+    let mut issues = state.workspace_issues.write().await;
+    if let Some(issue) = issues.iter_mut().find(|i| i.id == id) {
+        issue.status = payload.status.clone();
+        Json(json!({ "success": true, "issue": issue.clone() }))
+    } else {
+        Json(json!({ "success": false, "message": "Issue not found" }))
+    }
+}
+
+async fn add_employee(
+    State(state): State<AppState>,
+    Json(payload): Json<crate::models::employee::EmployeeProfile>,
+) -> impl IntoResponse {
+    let mut registry = state.employee_registry.write().await;
+    registry.insert(payload.id.clone(), payload.clone());
+    Json(json!({ "success": true, "employee": payload }))
+}
+
+async fn delete_employee(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let mut registry = state.employee_registry.write().await;
+    if registry.remove(&id).is_some() {
+        Json(json!({ "success": true, "message": "Employee removed" }))
+    } else {
+        Json(json!({ "success": false, "message": "Employee not found" }))
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

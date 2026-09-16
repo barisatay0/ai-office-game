@@ -1,9 +1,10 @@
+import { sfxPlayer } from '../audio/sfxPlayer';
 import { useAppStore } from '../store/useAppStore';
-import type { InboundWsMessage, TelemetryEvent } from '../types/telemetry';
+import type { InboundWsMessage, TelemetryEvent } from '../types';
 
 class TelemetryWSClient {
   private socket: WebSocket | null = null;
-  private url = 'ws://127.0.0.1:8080/ws';
+  private url = import.meta.env.VITE_WS_URL || 'ws://127.0.0.1:8080/ws';
   private reconnectInterval = 3000;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -34,6 +35,7 @@ class TelemetryWSClient {
           // Dispatch SFX/VFX triggers if present
           if (telemetry.metadata?.sfx_trigger) {
             console.log('[SFX Trigger]:', telemetry.metadata.sfx_trigger);
+            sfxPlayer.play(telemetry.metadata.sfx_trigger);
           }
         } catch (err) {
           console.error('[WS] Failed to parse message:', err);

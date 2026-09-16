@@ -114,10 +114,18 @@ impl WorkflowOrchestrator {
             }
         );
 
-        // 4. Architectural Planning (TeamLead)
-        let team_lead = AgentRole::team_lead();
+        // 4. Architectural Planning (TeamLead) — dynamic prompt from employee_registry
+        let team_lead_static = AgentRole::team_lead();
+        let team_lead_prompt: String = {
+            let registry = self.state.employee_registry.read().await;
+            registry
+                .get("team_lead")
+                .map(|p| p.build_system_prompt())
+                .unwrap_or_else(|| team_lead_static.system_prompt.to_string())
+        };
+
         let plan_messages = vec![
-            ChatMessage { role: "system".into(), content: team_lead.system_prompt.into(), cache_control: None },
+            ChatMessage { role: "system".into(), content: team_lead_prompt, cache_control: None },
             ChatMessage {
                 role: "user".into(),
                 content: format!("Issue Title: {}\nIssue Body:\n{}", issue_details.title, issue_details.body),
@@ -156,7 +164,7 @@ impl WorkflowOrchestrator {
         );
 
         // 5. Interactive Development Loop (BackendDev)
-        let dev_role = AgentRole::backend_dev();
+        let dev_role_static = AgentRole::backend_dev();
         let branch_name = format!("feature/issue-{issue_number}-autofix");
         git.checkout_branch(&branch_name).ok();
 
@@ -204,8 +212,16 @@ impl WorkflowOrchestrator {
                 dev_prompt.push_str(&format!("\n\nPREVIOUS COMPILATION/VERIFICATION ERROR LOG:\n{}", last_error_log));
             }
 
+            let dev_system_prompt: String = {
+                let registry = self.state.employee_registry.read().await;
+                registry
+                    .get("backend_dev")
+                    .map(|p| p.build_system_prompt())
+                    .unwrap_or_else(|| dev_role_static.system_prompt.to_string())
+            };
+
             let dev_messages = vec![
-                ChatMessage { role: "system".into(), content: dev_role.system_prompt.into(), cache_control: None },
+                ChatMessage { role: "system".into(), content: dev_system_prompt, cache_control: None },
                 ChatMessage { role: "user".into(), content: dev_prompt, cache_control: None },
             ];
 

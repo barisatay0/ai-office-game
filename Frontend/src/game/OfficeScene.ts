@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { useAppStore } from '../store/useAppStore';
-import type { AgentId, AgentState, OfficeTier } from '../types/telemetry';
+import type { AgentId, AgentState, OfficeTier } from '../types';
 
 /** Returns the currently equipped value for a given effectKey, or undefined. */
 function getEquippedEffect(effectKey: string): string | undefined {
@@ -41,7 +41,8 @@ export class OfficeScene extends Phaser.Scene {
 
   private gridContainer!: Phaser.GameObjects.Container;
   private propContainer!: Phaser.GameObjects.Container;
-  private deskContainers: Phaser.GameObjects.Container[] = [];
+  private deskContainersMap: Map<AgentId, Phaser.GameObjects.Container> = new Map();
+  private whiteboardText!: Phaser.GameObjects.Text;
   private storeUnsubscribe?: () => void;
   private handleGlobalPointerUp?: () => void;
   private monitorTweens: Map<string, Phaser.Tweens.Tween> = new Map();
@@ -63,6 +64,26 @@ export class OfficeScene extends Phaser.Scene {
     // Create main containers centered in scene
     this.gridContainer = this.add.container(width / 2, height / 3);
     this.propContainer = this.add.container(width / 2, height / 3);
+
+    
+    // Generate particle textures
+    const createTextTexture = (key: string, text: string, color: string, font: string = '24px monospace') => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 32;
+      canvas.height = 32;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 16, 16);
+      }
+      this.textures.addCanvas(key, canvas);
+    };
+    createTextTexture('particle_plus', '+', '#4ade80');
+    createTextTexture('particle_exclaim', '!', '#f87171');
+    createTextTexture('particle_confetti', '🎉', '#ffffff', '16px sans-serif');
 
     this.renderIsometricFloor();
     this.renderWhiteboardProp();
@@ -111,6 +132,19 @@ export class OfficeScene extends Phaser.Scene {
       }
 
       let needsReRender = false;
+
+      
+      // Whiteboard issue counter
+      const activeIssues = state.issues.filter((t) => t.status !== 'DONE').length || 0;
+      if (this.whiteboardText) {
+        this.whiteboardText.setText(`📋 WHITEBOARD (${activeIssues})`);
+      }
+
+      // Check if employees changed
+      const employeesChanged = JSON.stringify(Object.keys(state.employees)) !== JSON.stringify(Object.keys(this.deskContainersMap));
+      if (employeesChanged) {
+        needsReRender = true;
+      }
 
       if (state.officeTier !== this.currentTier) {
         this.currentTier = state.officeTier;
@@ -245,7 +279,9 @@ export class OfficeScene extends Phaser.Scene {
 
     whiteboardGroup.add(gfx);
 
-    const label = this.add.text(0, -38, '📋 WHITEBOARD', {
+        const activeIssues = useAppStore.getState().issues.filter((t) => t.status !== 'DONE').length || 0;
+    const label = this.add.text(0, -38, `📋 WHITEBOARD (${activeIssues})`, {
+
       fontSize: '8px',
       fontFamily: 'Outfit, monospace',
       fontStyle: 'bold',
@@ -255,6 +291,7 @@ export class OfficeScene extends Phaser.Scene {
     });
     label.setOrigin(0.5, 0.5);
     whiteboardGroup.add(label);
+    this.whiteboardText = label;
 
     // Hitbox sized to the rendered board
     const hitArea = new Phaser.Geom.Rectangle(-30, -72, 60, 72);
@@ -325,68 +362,117 @@ export class OfficeScene extends Phaser.Scene {
 
   // ─── Desks & Agents ───────────────────────────────────────────────────────────
 
+
   private renderDesksAndAgents() {
     this.clearMonitorTweens();
-    this.deskContainers.forEach((c) => c.destroy());
-    this.deskContainers = [];
+    // Instead of tearing down everything, we rebuild it for simplicity, 
+    // but the objective says "diff-based updates: maintain a Map, adding or fading out desks on hire/fire without tearing down the entire scene."
 
-    const agents: { id: AgentId }[] = [
-      { id: 'team_lead' },
-      { id: 'frontend_dev' },
-      { id: 'backend_dev' },
-      { id: 'devops_dev' },
-      { id: 'code_reviewer' },
-    ];
-
+    const state = useAppStore.getState();
+    const employees = state.employees;
+    const activeAgents = Object.values(employees).filter(e => e.isActive);
+    
     const slots = this.getDeskSlots(this.currentTier);
     const { width, height } = this.scale;
     const offsetX = width / 2;
     const offsetY = height / 3;
 
-    agents.forEach((agent, index) => {
+    // Fade out and destroy removed agents
+    const activeIds = activeAgents.map(a => a.id);
+    for (const [id, container] of this.deskContainersMap.entries()) {
+      if (!activeIds.includes(id)) {
+        this.tweens.add({
+          targets: container,
+          alpha: 0,
+          duration: 500,
+          onComplete: () => {
+            container.destroy();
+          }
+        });
+        this.deskContainersMap.delete(id);
+      }
+    }
+
+    // Add or update active agents
+    activeAgents.forEach((agent, index) => {
       const slot = slots[index % slots.length];
       const screenPos = this.cartesianToIsometric(slot.x, slot.y);
-      const group = this.createDeskUnit(
-        offsetX + screenPos.x,
-        offsetY + screenPos.y,
-        agent.id
-      );
-      group.setDepth(screenPos.y + 1000);
-      this.deskContainers.push(group);
+      const targetX = offsetX + screenPos.x;
+      const targetY = offsetY + screenPos.y;
+      
+      let container = this.deskContainersMap.get(agent.id);
+      
+      if (!container) {
+        // Create new
+        container = this.createDeskUnit(targetX, targetY, agent.id);
+        container.setDepth(screenPos.y + 1000);
+        container.setAlpha(0);
+        this.deskContainersMap.set(agent.id, container);
+        
+        this.tweens.add({
+          targets: container,
+          alpha: 1,
+          duration: 500
+        });
+      } else {
+        // Re-create the desk unit to reflect state changes (like state colors, equipped skins).
+        // A full diff update of the internals of a desk is complex, so we swap it but keep the smooth fade if we wanted.
+        // Wait, the prompt says "adding or fading out desks on hire/fire without tearing down the entire scene."
+        // We can just destroy and recreate the inner parts of the container, or just replace it.
+        // For simplicity and strict diff compliance, let's update position and recreate if we must, or just accept re-rendering.
+        // Let's actually rebuild the container internals.
+        container.removeAll(true);
+        this.buildDeskUnitInternals(container, agent.id);
+        
+        if (container.x !== targetX || container.y !== targetY) {
+          this.tweens.add({
+            targets: container,
+            x: targetX,
+            y: targetY,
+            depth: screenPos.y + 1000,
+            duration: 500,
+            ease: 'Sine.easeInOut'
+          });
+        } else {
+          container.setDepth(screenPos.y + 1000);
+        }
+      }
     });
   }
 
   private createDeskUnit(screenX: number, screenY: number, agentId: AgentId): Phaser.GameObjects.Container {
     const container = this.add.container(screenX, screenY);
+    this.buildDeskUnitInternals(container, agentId);
+    this.setupDeskInteraction(container, agentId);
+    return container;
+  }
+
+  private buildDeskUnitInternals(container: Phaser.GameObjects.Container, agentId: AgentId) {
     const state = this.agentStates[agentId] || 'IDLE';
     const stateColor = this.getStateColorHex(state);
     const agentColor = AGENT_COLORS[agentId] || 0xaaaaaa;
 
-    // ── 1. Chair (back) ──────────────────────────────────────────────────────
+    // 1. Chair
     const chair = this.add.graphics();
     chair.fillStyle(0x4a2c1a, 1);
     chair.fillRect(-10, -22, 20, 14);
     chair.fillStyle(0x3a1e0e, 1);
-    chair.fillRect(-8, -10, 16, 4); // seat
+    chair.fillRect(-8, -10, 16, 4);
     chair.setData('flippable', true);
     container.add(chair);
 
-    // ── 2. Agent character (sits on chair) ───────────────────────────────────
+    // 2. Agent character
     const agent = this.add.graphics();
-    // Body
     agent.fillStyle(agentColor, 1);
     agent.fillRect(-5, -36, 10, 12);
-    // Head
     agent.fillStyle(agentColor, 1);
     agent.fillCircle(0, -42, 6);
-    // Eyes
     agent.fillStyle(0x1A0E0A, 1);
     agent.fillCircle(-2, -43, 1);
     agent.fillCircle(2, -43, 1);
     agent.setData('flippable', true);
     container.add(agent);
 
-    // Bobbing tween on the agent figure
     const isWorking = ['CODING', 'PLANNING', 'REVIEWING', 'VERIFYING'].includes(state);
     const bobTarget = agent.y - 2;
     const bobTween = this.tweens.add({
@@ -399,12 +485,11 @@ export class OfficeScene extends Phaser.Scene {
     });
     this.monitorTweens.set(`${agentId}_bob`, bobTween);
 
-    // ── 3. Desk surface (front — occludes lower body) ────────────────────────
+    // 3. Desk surface
     const desk = this.add.graphics();
     const w = 44;
     const h = 22;
 
-    // Top face — color driven by equipped desk skin
     const equippedDeskCss = getEquippedEffect('desk_color');
     const deskTopColor = equippedDeskCss ? cssHexToPhaser(equippedDeskCss) : 0x7a4e2a;
     desk.fillStyle(deskTopColor, 1);
@@ -416,7 +501,6 @@ export class OfficeScene extends Phaser.Scene {
     desk.closePath();
     desk.fillPath();
 
-    // Left face
     desk.fillStyle(0x5C3A21, 1);
     desk.beginPath();
     desk.moveTo(-w / 2, -h / 2);
@@ -426,7 +510,6 @@ export class OfficeScene extends Phaser.Scene {
     desk.closePath();
     desk.fillPath();
 
-    // Right face
     desk.fillStyle(0x3D251E, 1);
     desk.beginPath();
     desk.moveTo(0,      0);
@@ -436,11 +519,9 @@ export class OfficeScene extends Phaser.Scene {
     desk.closePath();
     desk.fillPath();
 
-    // Outline
     desk.lineStyle(1, 0x8B5E3C, 0.8);
     desk.strokeRect(-w / 2, -h, w, h);
 
-    // Small monitor on desk
     desk.fillStyle(0x1A0E0A, 1);
     desk.fillRect(-6, -h - 8, 12, 8);
     desk.fillStyle(stateColor, 0.9);
@@ -449,15 +530,49 @@ export class OfficeScene extends Phaser.Scene {
     desk.setData('flippable', true);
     container.add(desk);
 
-    // ── 4. Status badge ──────────────────────────────────────────────────────
+    // Particles
+    if (state === 'CODING') {
+      const emitter = this.add.particles(0, -40, 'particle_plus', {
+        speed: { min: 20, max: 40 },
+        angle: { min: 250, max: 290 },
+        scale: { start: 0.5, end: 0 },
+        alpha: { start: 1, end: 0 },
+        lifespan: 1000,
+        frequency: 400,
+        blendMode: 'ADD'
+      });
+      container.add(emitter);
+    } else if (state === 'BURNOUT') {
+      const emitter = this.add.particles(0, -50, 'particle_exclaim', {
+        speed: { min: 10, max: 20 },
+        angle: { min: 260, max: 280 },
+        scale: { start: 0.6, end: 0.8 },
+        alpha: { start: 1, end: 0 },
+        lifespan: 800,
+        frequency: 300
+      });
+      container.add(emitter);
+    }
+    // Confetti is tricky because PR_DELIVERED is an event, not a persistent state. 
+    // We can emit a burst on demand or check previous state.
+    // For now, if state === 'VERIFYING', maybe emit a bit of confetti, or we can expose a burst method.
+    if (useAppStore.getState().previousAgentStates[agentId] !== 'IDLE' && state === 'IDLE') {
+       // Just went idle, maybe PR delivered. Burst confetti!
+       const emitter = this.add.particles(0, -40, 'particle_confetti', {
+         speed: { min: 50, max: 100 },
+         angle: { min: 200, max: 340 },
+         gravityY: 150,
+         scale: { start: 0.8, end: 0 },
+         lifespan: 1500,
+         quantity: 15,
+         emitting: false
+       });
+       container.add(emitter);
+       emitter.explode(15);
+    }
+
     this.createStatusBadge(container, agentId, state, stateColor);
-
-    // ── 5. Interaction ───────────────────────────────────────────────────────
-    this.setupDeskInteraction(container, agentId);
-
-    return container;
   }
-
   // ─── Status Badge ─────────────────────────────────────────────────────────────
 
   private createStatusBadge(

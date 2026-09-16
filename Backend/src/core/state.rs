@@ -1,9 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::core::config::AppConfig;
 use crate::bridge::event_bus::TelemetryEventBus;
+use crate::models::employee::{default_employee_roster, EmployeeProfile};
 use crate::models::office::OfficeState;
 use crate::models::registry::CosmeticsRegistry;
 use crate::orchestrator::fatigue::FatigueTracker;
@@ -22,6 +23,11 @@ pub struct AppState {
     pub fatigue_tracker: Arc<RwLock<FatigueTracker>>,
     pub user_vector: Arc<RwLock<UserStateVector>>,
     pub active_oauth_states: Arc<RwLock<HashSet<String>>>,
+    /// Dynamic employee roster — keyed by agent ID string.
+    /// Initialized with the 5-person default team and mutated at runtime
+    /// by hire/fire operations.
+    pub employee_registry: Arc<RwLock<HashMap<String, EmployeeProfile>>>,
+    pub workspace_issues: Arc<RwLock<Vec<crate::models::workspace::WorkspaceIssue>>>,
 }
 
 impl AppState {
@@ -52,6 +58,8 @@ impl AppState {
             fatigue_tracker: Arc::new(RwLock::new(FatigueTracker::new())),
             user_vector: Arc::new(RwLock::new(initial_vector)),
             active_oauth_states: Arc::new(RwLock::new(HashSet::new())),
+            employee_registry: Arc::new(RwLock::new(default_employee_roster())),
+            workspace_issues: Arc::new(RwLock::new(Vec::new())),
         }
     }
 }

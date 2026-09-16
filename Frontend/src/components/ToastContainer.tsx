@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { Coins, Star, Flame, Info, X } from 'lucide-react';
-import type { ToastMessage } from '../types/telemetry';
+import type { ToastMessage } from '../types';
 
 const ToastItem: React.FC<{ toast: ToastMessage }> = ({ toast }) => {
   const removeToast = useAppStore((state) => state.removeToast);

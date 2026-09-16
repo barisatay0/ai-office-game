@@ -1,15 +1,7 @@
 import React, { useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
-import { X, GitBranch, AlertCircle, Kanban, RefreshCw } from 'lucide-react';
-import type { AgentId, IssuePriority, IssueStatus } from '../types/telemetry';
-
-const AGENT_LIST: { id: AgentId; name: string; initials: string }[] = [
-  { id: 'team_lead', name: 'Team Lead', initials: 'TL' },
-  { id: 'frontend_dev', name: 'Frontend Dev', initials: 'FE' },
-  { id: 'backend_dev', name: 'Backend Dev', initials: 'BE' },
-  { id: 'devops_dev', name: 'DevOps Dev', initials: 'DO' },
-  { id: 'code_reviewer', name: 'Code Reviewer', initials: 'CR' },
-];
+import { X, GitBranch, AlertCircle, Kanban, RefreshCw, Plus } from 'lucide-react';
+import type { IssuePriority, IssueStatus } from '../types';
 
 export const WhiteboardModal: React.FC = () => {
   const isOpen = useAppStore((state) => state.isWhiteboardOpen);
@@ -18,6 +10,37 @@ export const WhiteboardModal: React.FC = () => {
   const issues = useAppStore((state) => state.issues);
   const assignIssue = useAppStore((state) => state.assignIssue);
   const fetchWorkspaceData = useAppStore((state) => state.fetchWorkspaceData);
+  const employees = useAppStore((state) => state.employees);
+  const agentStates = useAppStore((state) => state.agentStates);
+  const createIssue = useAppStore((state) => state.createIssue);
+  const updateIssueStatus = useAppStore((state) => state.updateIssueStatus);
+
+  const [showNewIssue, setShowNewIssue] = useState(false);
+  const [newIssueForm, setNewIssueForm] = useState({ title: '', description: '', priority: 'MEDIUM', repo: 'ai-office-engine/backend' });
+
+  const handleDragStart = (e: React.DragEvent, issueId: number) => {
+    e.dataTransfer.setData('issueId', issueId.toString());
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+  };
+
+  const handleDrop = (e: React.DragEvent, status: IssueStatus) => {
+    e.preventDefault();
+    const issueIdStr = e.dataTransfer.getData('issueId');
+    if (issueIdStr) {
+      updateIssueStatus(parseInt(issueIdStr, 10), status);
+    }
+  };
+
+  const submitNewIssue = async () => {
+    if (!newIssueForm.title) return;
+    await createIssue(newIssueForm);
+    setShowNewIssue(false);
+    setNewIssueForm({ title: '', description: '', priority: 'MEDIUM', repo: 'ai-office-engine/backend' });
+  };
+
 
   const [selectedRepo, setSelectedRepo] = useState<string>('ALL');
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -117,6 +140,8 @@ export const WhiteboardModal: React.FC = () => {
               <div
                 key={col.status}
                 className="flex flex-col bg-[#2C1A14]/90 border-2 border-[#5C3A21] rounded-2xl p-3 h-full"
+                onDragOver={handleDragOver}
+                onDrop={(e) => handleDrop(e, col.status)}
               >
                 {/* Column Header */}
                 <div className={`flex items-center justify-between pb-3 border-b-2 border-[#5C3A21] mb-3 ${col.color}`}>
@@ -128,6 +153,31 @@ export const WhiteboardModal: React.FC = () => {
 
                 {/* Cards List */}
                 <div className="flex-1 space-y-3 overflow-y-auto pr-1">
+                {col.status === 'TODO' && (
+                  <button onClick={() => setShowNewIssue(true)} className="w-full flex items-center justify-center py-2 mb-3 bg-[#3D251E] hover:bg-[#5C3A21] border border-[#5C3A21] rounded-xl text-[#F5E8C7]/70 text-xs font-bold transition-colors">
+                    <Plus className="w-4 h-4 mr-1" /> New Issue
+                  </button>
+                )}
+                {col.status === 'TODO' && showNewIssue && (
+                  <div className="mb-3 p-3 bg-[#1A0E0A] border-2 border-[#5C3A21] rounded-xl space-y-2">
+                    <input type="text" placeholder="Issue Title" value={newIssueForm.title} onChange={e => setNewIssueForm({...newIssueForm, title: e.target.value})} className="w-full bg-[#2C1A14] text-xs p-1.5 rounded text-[#FFF8E7] border border-[#5C3A21]" />
+                    <textarea placeholder="Description" value={newIssueForm.description} onChange={e => setNewIssueForm({...newIssueForm, description: e.target.value})} className="w-full bg-[#2C1A14] text-xs p-1.5 rounded text-[#FFF8E7] border border-[#5C3A21] h-12" />
+                    <select value={newIssueForm.priority} onChange={e => setNewIssueForm({...newIssueForm, priority: e.target.value})} className="w-full bg-[#2C1A14] text-xs p-1.5 rounded text-[#FFF8E7] border border-[#5C3A21]">
+                      <option value="LOW">LOW</option>
+                      <option value="MEDIUM">MEDIUM</option>
+                      <option value="HIGH">HIGH</option>
+                      <option value="URGENT">URGENT</option>
+                    </select>
+                    <select value={newIssueForm.repo} onChange={e => setNewIssueForm({...newIssueForm, repo: e.target.value})} className="w-full bg-[#2C1A14] text-xs p-1.5 rounded text-[#FFF8E7] border border-[#5C3A21]">
+                      {repos.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}
+                    </select>
+                    <div className="flex space-x-2 pt-1">
+                      <button onClick={() => setShowNewIssue(false)} className="flex-1 py-1 bg-[#3D251E] text-[#F5E8C7]/70 text-xs font-bold rounded">Cancel</button>
+                      <button onClick={submitNewIssue} className="flex-1 py-1 btn-game-amber text-xs font-bold rounded">Create</button>
+                    </div>
+                  </div>
+                )}
+
                   {colIssues.length === 0 ? (
                     <div className="h-32 flex items-center justify-center text-xs text-[#F5E8C7]/40 border-2 border-dashed border-[#5C3A21]/60 rounded-xl">
                       No issues
@@ -136,7 +186,9 @@ export const WhiteboardModal: React.FC = () => {
                     colIssues.map((issue) => (
                       <div
                         key={issue.id}
-                        className="game-panel-parchment p-3.5 space-y-2.5 text-[#2C1A14] transition-all hover:scale-[1.01]"
+                        draggable
+                        onDragStart={(e) => handleDragStart(e, issue.id)}
+                        className="game-panel-parchment p-3.5 space-y-2.5 text-[#2C1A14] transition-all hover:scale-[1.01] cursor-grab active:cursor-grabbing"
                       >
                         <div className="flex items-start justify-between">
                           <span className="text-[11px] font-mono text-[#5C3A21] font-black">#{issue.id}</span>
@@ -163,22 +215,26 @@ export const WhiteboardModal: React.FC = () => {
                             <span className="text-[10px] font-extrabold text-[#3D251E] uppercase block">
                               Assign Agent:
                             </span>
-                            <div className="flex items-center space-x-1">
-                              {AGENT_LIST.map((agent) => {
+                            <div className="flex items-center space-x-1 flex-wrap gap-y-1">
+                              {Object.values(employees).map((agent) => {
                                 const isAssigned = issue.assignedAgent === agent.id;
+                                const isCoding = isAssigned && agentStates[agent.id] === 'CODING';
                                 return (
                                   <button
                                     key={agent.id}
                                     type="button"
                                     onClick={() => assignIssue(issue.id, agent.id)}
-                                    title={`Assign to ${agent.name}`}
-                                    className={`px-2 py-1 rounded-lg text-[10px] font-black border transition-all ${
+                                    title={`Assign to ${agent.displayName}`}
+                                    className={`px-1.5 py-1 rounded-lg text-sm font-black border transition-all relative ${
                                       isAssigned
-                                        ? 'bg-amber-500 text-[#1A0E0A] border-amber-700 shadow-md scale-105 ring-2 ring-amber-400'
+                                        ? 'bg-amber-500 text-[#1A0E0A] border-amber-700 shadow-md scale-105'
                                         : 'bg-[#2C1A14] text-[#F5E8C7] border-[#5C3A21] hover:border-amber-500 hover:text-amber-300'
                                     }`}
                                   >
-                                    {agent.initials}
+                                    {isCoding && (
+                                      <span className="absolute -inset-1 rounded-lg border-2 border-purple-500 animate-pulse shadow-[0_0_8px_#a855f7]" />
+                                    )}
+                                    <span className="relative z-10">{agent.emoji}</span>
                                   </button>
                                 );
                               })}
