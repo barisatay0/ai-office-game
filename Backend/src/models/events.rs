@@ -12,13 +12,35 @@ pub enum EventType {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentId {
-    TeamLead,
-    FrontendDev,
-    BackendDev,
-    DevopsDev,
-    CodeReviewer,
+#[serde(transparent)]
+pub struct AgentId(pub String);
+
+impl AgentId {
+    pub fn team_lead() -> Self { Self("team_lead".into()) }
+    pub fn frontend_dev() -> Self { Self("frontend_dev".into()) }
+    pub fn backend_dev() -> Self { Self("backend_dev".into()) }
+    pub fn devops_dev() -> Self { Self("devops_dev".into()) }
+    pub fn code_reviewer() -> Self { Self("code_reviewer".into()) }
+    pub fn as_str(&self) -> &str { &self.0 }
+}
+
+impl std::fmt::Display for AgentId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<&str> for AgentId {
+    fn from(s: &str) -> Self { Self(s.to_string()) }
+}
+
+impl From<String> for AgentId {
+    fn from(s: String) -> Self { Self(s) }
+}
+
+impl std::ops::Deref for AgentId {
+    type Target = str;
+    fn deref(&self) -> &Self::Target { &self.0 }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

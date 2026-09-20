@@ -46,6 +46,8 @@ export class OfficeScene extends Phaser.Scene {
   private storeUnsubscribe?: () => void;
   private handleGlobalPointerUp?: () => void;
   private monitorTweens: Map<string, Phaser.Tweens.Tween> = new Map();
+  private lastMetadataSnapshot = '';
+  private resizeListener?: (gameSize: Phaser.Structs.Size) => void;
 
   constructor() {
     super({ key: 'OfficeScene' });
@@ -94,6 +96,15 @@ export class OfficeScene extends Phaser.Scene {
 
     this.setupCameraControls();
 
+    this.resizeListener = (gameSize: Phaser.Structs.Size) => {
+      const { width: w, height: h } = gameSize;
+      this.gridContainer.setPosition(w / 2, h / 3);
+      this.propContainer.setPosition(w / 2, h / 3);
+      this.cameras.main.centerOn(w / 2, h / 3);
+      this.renderDesksAndAgents();
+    };
+    this.scale.on('resize', this.resizeListener);
+
     this.handleGlobalPointerUp = () => {
       this.isDragging = false;
     };
@@ -102,6 +113,7 @@ export class OfficeScene extends Phaser.Scene {
 
     const cleanup = () => {
       this.clearMonitorTweens();
+      if (this.resizeListener) this.scale.off('resize', this.resizeListener);
       if (this.storeUnsubscribe) this.storeUnsubscribe();
       if (this.handleGlobalPointerUp) {
         window.removeEventListener('pointerup', this.handleGlobalPointerUp);
@@ -154,7 +166,18 @@ export class OfficeScene extends Phaser.Scene {
       const statesChanged =
         JSON.stringify(state.agentStates) !== JSON.stringify(this.agentStates);
       if (statesChanged) {
+        for (const [id, newState] of Object.entries(state.agentStates)) {
+          if (this.agentStates[id] === 'BURNOUT' && newState === 'IDLE') {
+            this.animateLoungeRest(id);
+          }
+        }
         this.agentStates = { ...state.agentStates };
+        needsReRender = true;
+      }
+
+      const metadataSnapshot = JSON.stringify(state.agentMetadata);
+      if (metadataSnapshot !== this.lastMetadataSnapshot) {
+        this.lastMetadataSnapshot = metadataSnapshot;
         needsReRender = true;
       }
 
@@ -193,15 +216,11 @@ export class OfficeScene extends Phaser.Scene {
     };
   }
 
-  public snapToIsometricGrid(x: number, y: number): { x: number; y: number } {
-    const { width, height } = this.scale;
-    const cam = this.cameras.main;
-    // Account for current camera scroll so snapping is accurate after any pan
-    const offsetX = width / 2 - cam.scrollX;
-    const offsetY = height / 3 - cam.scrollY;
-
-    const localX = x - offsetX;
-    const localY = y - offsetY;
+  public snapToIsometricGrid(worldX: number, worldY: number): { x: number; y: number } {
+    const originX = this.scale.width / 2;
+    const originY = this.scale.height / 3;
+    const localX = worldX - originX;
+    const localY = worldY - originY;
 
     const normX = localX / (this.tileWidth / 2);
     const normY = localY / (this.tileHeight / 2);
@@ -209,10 +228,10 @@ export class OfficeScene extends Phaser.Scene {
     const isoX = Math.round(0.5 * (normX + normY));
     const isoY = Math.round(0.5 * (normY - normX));
 
-    const snappedScreen = this.cartesianToIsometric(isoX, isoY);
+    const snapped = this.cartesianToIsometric(isoX, isoY);
     return {
-      x: offsetX + snappedScreen.x,
-      y: offsetY + snappedScreen.y,
+      x: originX + snapped.x,
+      y: originY + snapped.y,
     };
   }
 
@@ -320,59 +339,71 @@ export class OfficeScene extends Phaser.Scene {
 
   // ─── Desk Slot Layout ─────────────────────────────────────────────────────────
 
-  private getDeskSlots(tier: OfficeTier): { x: number; y: number }[] {
-    switch (tier) {
-      case 'garage':
-        return [
-          { x: 0,    y: 0 },
-          { x: -3,   y: 0 },
-          { x: 3,    y: 0 },
-          { x: -1.5, y: 3 },
-          { x: 1.5,  y: 3 },
-        ];
-      case 'co_working_hub':
-        return [
-          { x: 0,  y: -2 },
-          { x: -3, y: -1 },
-          { x: 3,  y: -1 },
-          { x: -2, y:  2 },
-          { x: 2,  y:  2 },
-        ];
-      case 'tech_office':
-        return [
-          { x: -3, y: -3 },
-          { x:  3, y: -3 },
-          { x:  0, y:  0 },
-          { x: -3, y:  3 },
-          { x:  3, y:  3 },
-        ];
-      case 'enterprise_campus':
-        return [
-          { x: -4,   y: -4 },
-          { x: -1.5, y: -4 },
-          { x:  1.5, y: -4 },
-          { x:  4,   y: -4 },
-          { x: -4,   y:  4 },
-          { x: -1.5, y:  4 },
-          { x:  1.5, y:  4 },
-          { x:  4,   y:  4 },
-        ];
+  private getDeskSlots(tier: OfficeTier, requiredCount: number = 5): { x: number; y: number }[] {
+    const baseSlots: Record<OfficeTier, { x: number; y: number }[]> = {
+      garage: [
+        { x: 0,    y: 0 },
+        { x: -3,   y: 0 },
+        { x: 3,    y: 0 },
+        { x: -1.5, y: 3 },
+        { x: 1.5,  y: 3 },
+      ],
+      co_working_hub: [
+        { x: 0,  y: -2 },
+        { x: -3, y: -2 },
+        { x: 3,  y: -2 },
+        { x: -3, y: 1 },
+        { x: 0,  y: 1 },
+        { x: 3,  y: 1 },
+        { x: -1.5, y: 4 },
+        { x: 1.5,  y: 4 },
+      ],
+      tech_office: [
+        { x: -4, y: -3 }, { x: -1.5, y: -3 }, { x: 1.5, y: -3 }, { x: 4, y: -3 },
+        { x: -4, y: -0.5 }, { x: -1.5, y: -0.5 }, { x: 1.5, y: -0.5 }, { x: 4, y: -0.5 },
+        { x: -4, y: 2 }, { x: -1.5, y: 2 }, { x: 1.5, y: 2 }, { x: 4, y: 2 },
+        { x: -1.5, y: 4.5 }, { x: 1.5, y: 4.5 },
+      ],
+      enterprise_campus: [
+        { x: -5, y: -4 }, { x: -2.5, y: -4 }, { x: 0, y: -4 }, { x: 2.5, y: -4 }, { x: 5, y: -4 },
+        { x: -5, y: -2 }, { x: -2.5, y: -2 }, { x: 0, y: -2 }, { x: 2.5, y: -2 }, { x: 5, y: -2 },
+        { x: -5, y: 0 },  { x: -2.5, y: 0 },  { x: 0, y: 0 },  { x: 2.5, y: 0 },  { x: 5, y: 0 },
+        { x: -5, y: 2 },  { x: -2.5, y: 2 },  { x: 0, y: 2 },  { x: 2.5, y: 2 },  { x: 5, y: 2 },
+        { x: -5, y: 4 },  { x: -2.5, y: 4 },  { x: 0, y: 4 },  { x: 2.5, y: 4 },  { x: 5, y: 4 },
+      ],
+    };
+
+    const slots = [...(baseSlots[tier] || baseSlots.garage)];
+
+    // If active employees exceed base slots, dynamically generate non-overlapping grid positions
+    let radius = 2;
+    while (slots.length < requiredCount) {
+      for (let dx = -radius; dx <= radius; dx += 2) {
+        for (let dy = -radius; dy <= radius; dy += 2) {
+          if (dx === -5 && dy === -5) continue; // Avoid whiteboard spot
+          if (!slots.some((s) => Math.abs(s.x - dx) < 1.2 && Math.abs(s.y - dy) < 1.2)) {
+            slots.push({ x: dx, y: dy });
+            if (slots.length >= requiredCount) break;
+          }
+        }
+        if (slots.length >= requiredCount) break;
+      }
+      radius += 2;
     }
+
+    return slots;
   }
 
   // ─── Desks & Agents ───────────────────────────────────────────────────────────
 
-
   private renderDesksAndAgents() {
     this.clearMonitorTweens();
-    // Instead of tearing down everything, we rebuild it for simplicity, 
-    // but the objective says "diff-based updates: maintain a Map, adding or fading out desks on hire/fire without tearing down the entire scene."
 
     const state = useAppStore.getState();
     const employees = state.employees;
     const activeAgents = Object.values(employees).filter(e => e.isActive);
     
-    const slots = this.getDeskSlots(this.currentTier);
+    const slots = this.getDeskSlots(this.currentTier, activeAgents.length);
     const { width, height } = this.scale;
     const offsetX = width / 2;
     const offsetY = height / 3;
@@ -395,7 +426,7 @@ export class OfficeScene extends Phaser.Scene {
 
     // Add or update active agents
     activeAgents.forEach((agent, index) => {
-      const slot = slots[index % slots.length];
+      const slot = slots[index] || { x: index * 2, y: index * 2 };
       const screenPos = this.cartesianToIsometric(slot.x, slot.y);
       const targetX = offsetX + screenPos.x;
       const targetY = offsetY + screenPos.y;
@@ -415,12 +446,6 @@ export class OfficeScene extends Phaser.Scene {
           duration: 500
         });
       } else {
-        // Re-create the desk unit to reflect state changes (like state colors, equipped skins).
-        // A full diff update of the internals of a desk is complex, so we swap it but keep the smooth fade if we wanted.
-        // Wait, the prompt says "adding or fading out desks on hire/fire without tearing down the entire scene."
-        // We can just destroy and recreate the inner parts of the container, or just replace it.
-        // For simplicity and strict diff compliance, let's update position and recreate if we must, or just accept re-rendering.
-        // Let's actually rebuild the container internals.
         container.removeAll(true);
         this.buildDeskUnitInternals(container, agent.id);
         
@@ -450,7 +475,9 @@ export class OfficeScene extends Phaser.Scene {
   private buildDeskUnitInternals(container: Phaser.GameObjects.Container, agentId: AgentId) {
     const state = this.agentStates[agentId] || 'IDLE';
     const stateColor = this.getStateColorHex(state);
-    const agentColor = AGENT_COLORS[agentId] || 0xaaaaaa;
+    const employee = useAppStore.getState().employees[agentId];
+    const roleKey = employee?.role ? String(employee.role).toLowerCase() : agentId;
+    const agentColor = (employee && AGENT_COLORS[roleKey]) || AGENT_COLORS[agentId] || 0x818cf8;
 
     // 1. Chair
     const chair = this.add.graphics();
@@ -553,11 +580,8 @@ export class OfficeScene extends Phaser.Scene {
       });
       container.add(emitter);
     }
-    // Confetti is tricky because PR_DELIVERED is an event, not a persistent state. 
-    // We can emit a burst on demand or check previous state.
-    // For now, if state === 'VERIFYING', maybe emit a bit of confetti, or we can expose a burst method.
+
     if (useAppStore.getState().previousAgentStates[agentId] !== 'IDLE' && state === 'IDLE') {
-       // Just went idle, maybe PR delivered. Burst confetti!
        const emitter = this.add.particles(0, -40, 'particle_confetti', {
          speed: { min: 50, max: 100 },
          angle: { min: 200, max: 340 },
@@ -571,17 +595,68 @@ export class OfficeScene extends Phaser.Scene {
        emitter.explode(15);
     }
 
+    this.createThoughtBubble(container, agentId, state);
     this.createStatusBadge(container, agentId, state, stateColor);
   }
+
+  // ─── Thought Bubble ──────────────────────────────────────────────────────────
+
+  private createThoughtBubble(
+    container: Phaser.GameObjects.Container,
+    agentId: AgentId,
+    state: AgentState
+  ) {
+    if (!['CODING', 'PLANNING', 'VERIFYING', 'BURNOUT'].includes(state)) return;
+
+    const metadata = useAppStore.getState().agentMetadata[agentId];
+    let bubbleText = '';
+    if (state === 'BURNOUT') {
+      bubbleText = '⚠️ Overheated! Rest in Lounge';
+    } else if (state === 'CODING') {
+      bubbleText = metadata?.targetFile ? `📝 ${metadata.targetFile}` : '⚡ Coding...';
+    } else if (state === 'PLANNING') {
+      bubbleText = '📐 Formulating plan...';
+    } else if (state === 'VERIFYING') {
+      bubbleText = '🧪 Running verification...';
+    }
+
+    const bubbleGroup = this.add.container(0, -104);
+    const textObj = this.add.text(0, 0, bubbleText, {
+      fontSize: '9px',
+      fontFamily: 'Outfit, monospace',
+      fontStyle: 'bold',
+      color: state === 'BURNOUT' ? '#fda4af' : '#67e8f9',
+      backgroundColor: '#1A0E0Af0',
+      padding: { x: 6, y: 3 },
+      align: 'center',
+    });
+    textObj.setOrigin(0.5, 0.5);
+    textObj.setStroke('#3D251E', 2);
+    bubbleGroup.add(textObj);
+
+    const floatTween = this.tweens.add({
+      targets: bubbleGroup,
+      y: -107,
+      duration: 1200,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+    this.monitorTweens.set(`${agentId}_bubble`, floatTween);
+
+    container.add(bubbleGroup);
+  }
+
   // ─── Status Badge ─────────────────────────────────────────────────────────────
 
   private createStatusBadge(
     container: Phaser.GameObjects.Container,
     agentId: AgentId,
     state: AgentState,
-    stateColor: number
+    _stateColor: number
   ) {
-    const formattedName = agentId.replace(/_/g, ' ').toUpperCase();
+    const employee = useAppStore.getState().employees[agentId];
+    const formattedName = employee?.displayName ?? agentId.replace(/_/g, ' ').toUpperCase();
     const badgeText = `${formattedName}\n[${state}]`;
 
     const text = this.add.text(0, -72, badgeText, {
@@ -589,46 +664,22 @@ export class OfficeScene extends Phaser.Scene {
       fontFamily: 'Outfit, monospace',
       fontStyle: 'bold',
       color: '#FFF8E7',
-      backgroundColor: '#2C1A14ee',
-      padding: { x: 6, y: 4 },
+      backgroundColor: '#2C1A14f0',
+      padding: { x: 8, y: 4 },
       align: 'center',
     });
+    text.setStroke('#1A0E0A', 3);
     text.setOrigin(0.5, 1.0);
-
-    // Accurately position border using text bounds
-    const bounds = text.getBounds();
-    const border = this.add.graphics();
-    border.lineStyle(1.5, stateColor, 0.9);
-    border.strokeRect(
-      bounds.left  - container.x - 2,
-      bounds.top   - container.y - 2,
-      bounds.width  + 4,
-      bounds.height + 4
-    );
-
-    container.add(border);
     container.add(text);
 
-    // Badge border tween
-    const isActive = ['CODING', 'PLANNING', 'REVIEWING', 'VERIFYING'].includes(state);
-    if (isActive) {
+    if (state === 'BURNOUT') {
       const tween = this.tweens.add({
-        targets: border,
+        targets: text,
         alpha: { from: 0.3, to: 1.0 },
-        duration: 800,
+        duration: 350,
         yoyo: true,
         repeat: -1,
         ease: 'Sine.easeInOut',
-      });
-      this.monitorTweens.set(agentId, tween);
-    } else if (state === 'BURNOUT') {
-      const tween = this.tweens.add({
-        targets: [border, text],
-        alpha: { from: 0.2, to: 1.0 },
-        duration: 280,
-        yoyo: true,
-        repeat: -1,
-        ease: 'Stepped',
       });
       this.monitorTweens.set(agentId, tween);
     }
@@ -650,13 +701,16 @@ export class OfficeScene extends Phaser.Scene {
     container.on('pointerout',  () => this.input.setDefaultCursor('default'));
 
     container.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      // Right-click → flip only tagged sprites (not text/border)
+      // Right-click → toggle horizontal flip on Graphics
       if (pointer.button === 2) {
+        const currentFacing = container.getData('facing') || 'right';
+        const newFacing = currentFacing === 'right' ? 'left' : 'right';
+        container.setData('facing', newFacing);
+        const newScale = newFacing === 'left' ? -1 : 1;
+
         container.list.forEach((child) => {
-          if (child.getData('flippable') && 'setFlipX' in child) {
-            (child as Phaser.GameObjects.Image).setFlipX(
-              !(child as Phaser.GameObjects.Image).flipX
-            );
+          if (child instanceof Phaser.GameObjects.Graphics) {
+            child.setScale(newScale, 1);
           }
         });
         return;
@@ -693,6 +747,48 @@ export class OfficeScene extends Phaser.Scene {
       if (dist < 8 && !wasDragged) {
         useAppStore.getState().inspectAgent(agentId);
       }
+    });
+  }
+
+  // ─── Lounge Walking Animation ────────────────────────────────────────────────
+
+  public animateLoungeRest(agentId: AgentId) {
+    const container = this.deskContainersMap.get(agentId);
+    if (!container) return;
+
+    const origX = container.x;
+    const origY = container.y;
+    const whiteboardPos = this.cartesianToIsometric(-5, -5);
+    const targetX = this.scale.width / 2 + whiteboardPos.x;
+    const targetY = this.scale.height / 3 + whiteboardPos.y;
+
+    this.tweens.add({
+      targets: container,
+      x: targetX,
+      y: targetY,
+      duration: 800,
+      ease: 'Power2',
+      onComplete: () => {
+        const emitter = this.add.particles(targetX, targetY - 40, 'particle_plus', {
+          speed: { min: 20, max: 60 },
+          scale: { start: 1, end: 0 },
+          alpha: { start: 1, end: 0 },
+          lifespan: 1000,
+          gravityY: -50,
+        });
+        emitter.explode(10);
+
+        this.time.delayedCall(1200, () => {
+          emitter.destroy();
+          this.tweens.add({
+            targets: container,
+            x: origX,
+            y: origY,
+            duration: 800,
+            ease: 'Power2',
+          });
+        });
+      },
     });
   }
 

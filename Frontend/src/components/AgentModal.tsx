@@ -4,9 +4,10 @@ import { useAppStore } from '../store/useAppStore';
 import {
   X, ShieldAlert, Play, Pause, Coffee, Send, Cpu,
   FileCode, Terminal, User, BookOpen, Zap, RotateCcw,
-  Eye, EyeOff, CheckCircle, Loader2,
+  Eye, EyeOff, CheckCircle, Loader2, FastForward,
 } from 'lucide-react';
-import type { AgentState, EmployeeProfile, PersonalityTrait } from '../types';
+import type { AgentId, AgentState, EmployeeProfile, PersonalityTrait } from '../types';
+import { wsClient } from '../network/wsClient';
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8080/api';
 
@@ -358,25 +359,87 @@ interface GodModeTabProps {
   resumeAgent: (id: string) => void;
   restAgent: (id: string) => void;
   interveneAgent: (id: string, prompt: string) => Promise<void>;
+  targetFile?: string;
+  thoughtProcess?: string;
 }
 
 const GodModeTab: React.FC<GodModeTabProps> = ({
-  agentId, state, pauseAgent, resumeAgent, restAgent, interveneAgent,
+  agentId, state, pauseAgent, resumeAgent, restAgent, interveneAgent, targetFile, thoughtProcess,
 }) => {
   const [interventionPrompt, setInterventionPrompt] = useState('');
   const [isSending, setIsSending] = useState(false);
+
+  const handlePause = () => {
+    pauseAgent(agentId);
+    wsClient.sendCommand({
+      command: 'COMMAND_PAUSE_AGENT',
+      agent_id: agentId as AgentId,
+    });
+  };
+
+  const handleResume = () => {
+    resumeAgent(agentId);
+    wsClient.sendCommand({
+      command: 'COMMAND_RESUME_AGENT',
+      agent_id: agentId as AgentId,
+    });
+  };
+
+  const handleFastForward = () => {
+    wsClient.sendCommand({
+      command: 'COMMAND_RESUME_AGENT',
+      agent_id: agentId as AgentId,
+    });
+    useAppStore.getState().addToast(`⏩ Fast-forward dispatched for ${agentId}!`, 'info');
+  };
 
   const handleIntervene = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!interventionPrompt.trim()) return;
     setIsSending(true);
     await interveneAgent(agentId, interventionPrompt.trim());
+    wsClient.sendCommand({
+      command: 'COMMAND_INJECT_PROMPT',
+      agent_id: agentId as AgentId,
+      injected_prompt: interventionPrompt.trim(),
+    });
     setInterventionPrompt('');
     setIsSending(false);
   };
 
   return (
     <div className="space-y-4">
+      {/* Live Thought Stream Terminal */}
+      <div className="bg-[#100906] border-2 border-[#5C3A21] rounded-2xl p-3.5 space-y-2 font-mono">
+        <div className="flex items-center justify-between border-b border-[#5C3A21]/60 pb-2">
+          <div className="flex items-center gap-2">
+            <Terminal className="w-4 h-4 text-emerald-400 animate-pulse" />
+            <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">
+              Live Thought Stream
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 text-[9px] font-bold text-cyan-400">
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
+            <span>{state}</span>
+          </div>
+        </div>
+
+        {targetFile && (
+          <div className="text-[11px] text-amber-300 flex items-center gap-1.5">
+            <span className="text-[#F5E8C7]/50">Target File:</span>
+            <span className="bg-[#2C1A14] px-1.5 py-0.5 rounded border border-[#5C3A21] text-amber-200">{targetFile}</span>
+          </div>
+        )}
+
+        <div className="min-h-[56px] max-h-[110px] overflow-y-auto text-xs text-emerald-300/90 leading-relaxed bg-[#1A0E0A]/80 p-2.5 rounded-xl border border-emerald-950/80">
+          <p className="whitespace-pre-wrap break-words font-mono">
+            {thoughtProcess || (
+              <span className="text-[#F5E8C7]/30 italic">Agent standing by for sprint tasks...</span>
+            )}
+          </p>
+        </div>
+      </div>
+
       {/* Burnout Banner */}
       {state === 'BURNOUT' && (
         <div className="p-4 bg-rose-950/80 border-2 border-rose-600 rounded-2xl flex items-center justify-between">
@@ -396,21 +459,27 @@ const GodModeTab: React.FC<GodModeTabProps> = ({
         </div>
       )}
 
-      {/* Pause / Resume */}
+      {/* Execution Controls */}
       <div className="bg-[#2C1A14] border border-[#5C3A21] rounded-2xl p-4 space-y-3">
         <p className="text-[10px] font-black text-amber-300 uppercase tracking-widest">Execution Controls</p>
         <div className="flex gap-2">
           <button
-            onClick={() => pauseAgent(agentId)}
+            onClick={handlePause}
             className="flex-1 btn-game-amber py-2 px-3 text-xs flex items-center justify-center gap-1.5"
           >
-            <Pause className="w-3.5 h-3.5" /> Pause Agent
+            <Pause className="w-3.5 h-3.5" /> Pause
           </button>
           <button
-            onClick={() => resumeAgent(agentId)}
+            onClick={handleResume}
             className="flex-1 btn-game-green py-2 px-3 text-xs flex items-center justify-center gap-1.5"
           >
-            <Play className="w-3.5 h-3.5" /> Resume Agent
+            <Play className="w-3.5 h-3.5" /> Resume
+          </button>
+          <button
+            onClick={handleFastForward}
+            className="flex-1 btn-game-green py-2 px-3 text-xs flex items-center justify-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-500"
+          >
+            <FastForward className="w-3.5 h-3.5" /> Fast-Forward
           </button>
         </div>
       </div>
@@ -558,6 +627,8 @@ export const AgentModal: React.FC = () => {
               resumeAgent={resumeAgent}
               restAgent={restAgent}
               interveneAgent={interveneAgent}
+              targetFile={meta.targetFile}
+              thoughtProcess={meta.thoughtProcess}
             />
           )}
         </div>

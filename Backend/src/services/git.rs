@@ -9,6 +9,7 @@ pub struct GitService {
 }
 
 impl GitService {
+    #[allow(dead_code)]
     pub fn new(workspace_dir: String) -> Self {
         Self {
             workspace_dir,
@@ -48,17 +49,96 @@ impl GitService {
         &self.workspace_dir
     }
 
+    pub fn setup_workspace(&self, repo_url: &str, token: Option<&str>) -> Result<(), String> {
+        if repo_url.is_empty() || repo_url.contains("mock") || repo_url.contains("dummy") || repo_url == "ai-office-engine/backend" {
+            return self.init_local_fallback();
+        }
+
+        let authenticated_url = if let Some(tok) = token {
+            repo_url.replace("https://", &format!("https://x-access-token:{}@", tok))
+        } else {
+            repo_url.to_string()
+        };
+
+        info!("Git: Cloning {repo_url} into ephemeral workspace");
+        let output = Command::new("git")
+            .args(["clone", "--depth", "1", &authenticated_url, &self.workspace_dir])
+            .output();
+
+        match output {
+            Ok(out) if out.status.success() => {
+                info!("Git: Repository successfully cloned.");
+                Ok(())
+            }
+            _ => {
+                warn!("Git clone failed or unavailable. Falling back to local initialized workspace.");
+                self.init_local_fallback()
+            }
+        }
+    }
+
+    pub fn init_local_fallback(&self) -> Result<(), String> {
+        info!("Git: Initializing local fallback ephemeral repository at {}", self.workspace_dir);
+
+        let _ = Command::new("git")
+            .args(["init", "-b", "main"])
+            .current_dir(&self.workspace_dir)
+            .output();
+
+        let _ = Command::new("git")
+            .args(["config", "user.name", "AI Office Tycoon"])
+            .current_dir(&self.workspace_dir)
+            .output();
+
+        let _ = Command::new("git")
+            .args(["config", "user.email", "bot@aioffice.dev"])
+            .current_dir(&self.workspace_dir)
+            .output();
+
+        // Create starter project files: Cargo.toml and src/main.rs
+        let cargo_toml = r#"[package]
+name = "ephemeral_project"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+"#;
+        let main_rs = r#"fn main() {
+    println!("AI Office Tycoon Ephemeral Workspace Initialized");
+}
+"#;
+        let cargo_path = std::path::Path::new(&self.workspace_dir).join("Cargo.toml");
+        let src_dir = std::path::Path::new(&self.workspace_dir).join("src");
+        let main_path = src_dir.join("main.rs");
+
+        std::fs::create_dir_all(&src_dir).map_err(|e| format!("Failed to create src dir: {e}"))?;
+        std::fs::write(&cargo_path, cargo_toml).map_err(|e| format!("Failed to write Cargo.toml: {e}"))?;
+        std::fs::write(&main_path, main_rs).map_err(|e| format!("Failed to write src/main.rs: {e}"))?;
+
+        let _ = Command::new("git")
+            .args(["add", "-A"])
+            .current_dir(&self.workspace_dir)
+            .output();
+
+        let _ = Command::new("git")
+            .args(["commit", "-m", "chore: initial starter workspace commit"])
+            .current_dir(&self.workspace_dir)
+            .output();
+
+        Ok(())
+    }
+
     pub fn checkout_branch(&self, branch_name: &str) -> Result<(), String> {
         info!("Git: Checkout new branch '{branch_name}'");
         let output = Command::new("git")
-            .args(&["checkout", "-b", branch_name])
+            .args(["checkout", "-b", branch_name])
             .current_dir(&self.workspace_dir)
             .output()
             .map_err(|e| format!("Failed to run git checkout: {e}"))?;
 
         if !output.status.success() {
             let _ = Command::new("git")
-                .args(&["checkout", branch_name])
+                .args(["checkout", branch_name])
                 .current_dir(&self.workspace_dir)
                 .output();
         }
@@ -79,7 +159,7 @@ impl GitService {
                     content = content.replace(&block.search, &block.replace);
                 } else {
                     warn!("Search block not found in {}. Appending replacement.", file_patch.file_path);
-                    content.push_str("\n");
+                    content.push('\n');
                     content.push_str(&block.replace);
                 }
             }
@@ -120,12 +200,12 @@ impl GitService {
         info!("Git: Staging, committing, and pushing branch '{branch_name}'");
         
         let _ = Command::new("git")
-            .args(&["add", "-A"])
+            .args(["add", "-A"])
             .current_dir(&self.workspace_dir)
             .output();
 
         let commit_res = Command::new("git")
-            .args(&["commit", "-m", message])
+            .args(["commit", "-m", message])
             .current_dir(&self.workspace_dir)
             .output()
             .map_err(|e| format!("Failed to commit git changes: {e}"))?;
@@ -135,7 +215,7 @@ impl GitService {
         }
 
         let push_res = Command::new("git")
-            .args(&["push", "-u", "origin", branch_name])
+            .args(["push", "-u", "origin", branch_name])
             .current_dir(&self.workspace_dir)
             .output()
             .map_err(|e| format!("Failed to push branch: {e}"))?;
@@ -147,10 +227,11 @@ impl GitService {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn reset_working_tree(&self) -> Result<(), String> {
         info!("Git: Resetting working tree to HEAD");
         let _ = Command::new("git")
-            .args(&["reset", "--hard", "HEAD"])
+            .args(["reset", "--hard", "HEAD"])
             .current_dir(&self.workspace_dir)
             .output();
         Ok(())

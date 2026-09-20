@@ -37,6 +37,8 @@ pub struct TaskRequest {
     pub repo: String,
     pub issue_number: u64,
     pub verification_cmd: Option<String>,
+    #[serde(alias = "assignedAgent")]
+    pub assigned_agent: Option<AgentId>,
 }
 
 #[derive(Debug, Serialize)]
@@ -139,6 +141,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/workspace/issues/{id}/status", patch(update_workspace_issue_status))
         // Task Orchestration Routes
         .route("/api/v1/task", post(trigger_task))
+        .route("/v1/task", post(trigger_task))
         .route("/api/v1/sync", post(sync_state))
         // Monetization & Billing Routes
         .route("/api/webhooks/stripe", post(stripe_webhook))
@@ -430,6 +433,7 @@ async fn trigger_task(
                 &payload.repo,
                 payload.issue_number,
                 payload.verification_cmd.as_deref(),
+                payload.assigned_agent,
             )
             .await;
     });
@@ -963,5 +967,47 @@ mod tests {
         assert_eq!(body["user_id"], "google_user_test123");
         assert_eq!(body["google_ai_enabled"], true);
         assert_eq!(body["llm_providers"]["google_ai"]["enabled"], true);
+    }
+
+    #[test]
+    fn test_task_request_deserialization() {
+        let json_camel = serde_json::json!({
+            "owner": "barisatay0",
+            "repo": "ai-office-game",
+            "issue_number": 42,
+            "verification_cmd": "cargo test",
+            "assignedAgent": "cand_12345"
+        });
+        let req1: TaskRequest = serde_json::from_value(json_camel).unwrap();
+        assert_eq!(req1.assigned_agent.as_deref(), Some("cand_12345"));
+
+        let json_snake = serde_json::json!({
+            "owner": "barisatay0",
+            "repo": "ai-office-game",
+            "issue_number": 42,
+            "verification_cmd": null,
+            "assigned_agent": "frontend_dev"
+        });
+        let req2: TaskRequest = serde_json::from_value(json_snake).unwrap();
+        assert_eq!(req2.assigned_agent.as_deref(), Some("frontend_dev"));
+    }
+
+    #[tokio::test]
+    async fn test_trigger_task_endpoint() {
+        let event_bus = TelemetryEventBus::new(100);
+        let config = AppConfig::default();
+        let app_state = AppState::new(config, event_bus);
+
+        let payload = TaskRequest {
+            owner: "test_owner".into(),
+            repo: "test_repo".into(),
+            issue_number: 99,
+            verification_cmd: None,
+            assigned_agent: Some(AgentId::frontend_dev()),
+        };
+
+        let response = trigger_task(State(app_state), Json(payload)).await;
+        let resp = response.into_response();
+        assert_eq!(resp.status(), axum::http::StatusCode::OK);
     }
 }

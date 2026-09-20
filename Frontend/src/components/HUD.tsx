@@ -131,14 +131,27 @@ export const HUD: React.FC = () => {
           </span>
         </div>
 
-                {/* Task Progress Bar */}
+        {/* Task Progress Bar */}
         {activeIssue && (
           <div className="hidden md:flex items-center space-x-2 bg-[#2C1A14] border-2 border-[#5C3A21] px-2.5 py-1 rounded-xl">
-            <span className="text-[10px] text-amber-200/80 font-bold truncate max-w-[120px]">
+            <span className="text-[10px] text-amber-200/90 font-bold truncate max-w-[120px]">
               #{activeIssue.id} {activeIssue.title}
             </span>
-            <div className="flex items-center text-xs font-mono text-cyan-400">
-              [▓▓▓░░░] {activeIssue.attemptCount || 0}/{activeIssue.maxAttempts || 3}
+            <div className="flex items-center space-x-1.5 font-mono text-[11px] text-cyan-300">
+              <div className="w-16 h-2 bg-[#1A0E0A] rounded-full overflow-hidden border border-[#5C3A21]/60">
+                <div
+                  className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      ((activeIssue.attemptCount || 0) / (activeIssue.maxAttempts || 3)) * 100
+                    )}%`,
+                  }}
+                />
+              </div>
+              <span>
+                {activeIssue.attemptCount || 0}/{activeIssue.maxAttempts || 3}
+              </span>
             </div>
           </div>
         )}

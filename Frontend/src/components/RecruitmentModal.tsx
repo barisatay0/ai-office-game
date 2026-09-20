@@ -6,9 +6,9 @@ import type { EmployeeProfile } from '../types/agents';
 
 const TIER_HEADCOUNTS: Record<string, number> = {
   'garage': 5,
-  'co_working_hub': 7,
-  'tech_office': 10,
-  'enterprise_campus': 999
+  'co_working_hub': 8,
+  'tech_office': 14,
+  'enterprise_campus': 25,
 };
 
 interface RecruitmentModalProps {

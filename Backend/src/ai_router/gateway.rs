@@ -16,6 +16,7 @@ impl LlmRouter {
     }
 
     /// Standard completion — no employee context prepended.
+    #[allow(dead_code)]
     pub async fn completion(
         &self,
         messages: &[ChatMessage],

@@ -26,6 +26,7 @@ impl TokenBudgetTracker {
         self.accumulated_tokens >= self.max_budget
     }
 
+    #[allow(dead_code)]
     pub fn remaining_tokens(&self) -> usize {
         self.max_budget.saturating_sub(self.accumulated_tokens)
     }

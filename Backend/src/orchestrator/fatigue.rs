@@ -79,6 +79,7 @@ impl FatigueTracker {
         }
     }
 
+    #[allow(dead_code)]
     pub fn get_all_states(&self) -> Vec<AgentFatigueState> {
         self.states.values().cloned().collect()
     }
@@ -91,7 +92,7 @@ mod tests {
     #[test]
     fn test_fatigue_burnout_cycle() {
         let mut tracker = FatigueTracker::new();
-        let agent = AgentId::BackendDev;
+        let agent = AgentId::backend_dev();
 
         assert_eq!(tracker.record_failure(agent.clone()), FatigueStatus::Ready);
         assert_eq!(tracker.record_failure(agent.clone()), FatigueStatus::Tired);

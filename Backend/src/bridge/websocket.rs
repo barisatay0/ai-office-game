@@ -9,6 +9,7 @@ use crate::models::events::AgentId;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[allow(clippy::enum_variant_names)]
 pub enum InboundCommandType {
     CommandPauseAgent,
     CommandResumeAgent,

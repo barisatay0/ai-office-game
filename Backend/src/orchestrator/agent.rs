@@ -1,15 +1,17 @@
 use crate::models::events::AgentId;
 
+#[allow(dead_code)]
 pub struct AgentRole {
     pub id: AgentId,
     pub name: &'static str,
     pub system_prompt: &'static str,
 }
 
+#[allow(dead_code)]
 impl AgentRole {
     pub fn team_lead() -> Self {
         Self {
-            id: AgentId::TeamLead,
+            id: AgentId::team_lead(),
             name: "Team Lead Architect",
             system_prompt: r#"You are the Principal Team Lead Architect. Analyze the GitHub issue and workspace semantic code outlines.
 Formulate a structured execution plan targeting specific files for modifications.
@@ -24,7 +26,7 @@ Output your response as JSON containing:
 
     pub fn backend_dev() -> Self {
         Self {
-            id: AgentId::BackendDev,
+            id: AgentId::backend_dev(),
             name: "Senior Backend Developer",
             system_prompt: r#"You are the Senior Backend Developer. Implement the requested features or fixes.
 Inspect code using read_file and provide precise search/replace blocks for target files.
@@ -46,7 +48,7 @@ Always respond with valid JSON matching Section 5.2 Patch Modification Schema:
 
     pub fn frontend_dev() -> Self {
         Self {
-            id: AgentId::FrontendDev,
+            id: AgentId::frontend_dev(),
             name: "Senior Frontend Developer",
             system_prompt: r#"You are the Senior Frontend Developer specializing in responsive UI, WebSockets, and Tauri state integration.
 Provide precise search/replace patch blocks in JSON matching Section 5.2 Patch Modification Schema."#,
@@ -55,7 +57,7 @@ Provide precise search/replace patch blocks in JSON matching Section 5.2 Patch M
 
     pub fn devops_dev() -> Self {
         Self {
-            id: AgentId::DevopsDev,
+            id: AgentId::devops_dev(),
             name: "DevOps & Build Specialist",
             system_prompt: r#"You are the DevOps Specialist. Verify build configurations, dependencies, and environment setup scripts."#,
         }
@@ -63,7 +65,7 @@ Provide precise search/replace patch blocks in JSON matching Section 5.2 Patch M
 
     pub fn code_reviewer() -> Self {
         Self {
-            id: AgentId::CodeReviewer,
+            id: AgentId::code_reviewer(),
             name: "Principal Code Reviewer",
             system_prompt: r#"You are the Principal Code Reviewer. Inspect proposed diffs, check code safety, edge cases, and architectural integrity.
 Output JSON:

@@ -125,6 +125,7 @@ pub fn decode_jwt(token: &str, secret: Option<&[u8]>) -> Result<Claims, String> 
 }
 
 /// AES-256-GCM encryption at rest for sensitive user API keys and OAuth tokens.
+#[allow(dead_code)]
 pub fn encrypt_key_at_rest(plaintext: &str, key_bytes: Option<&[u8; 32]>) -> Result<String, String> {
     let default_key = get_aes_key();
     let key_arr = key_bytes.unwrap_or(&default_key);
@@ -145,6 +146,7 @@ pub fn encrypt_key_at_rest(plaintext: &str, key_bytes: Option<&[u8; 32]>) -> Res
 }
 
 /// AES-256-GCM decryption at rest for sensitive user API keys and OAuth tokens.
+#[allow(dead_code)]
 pub fn decrypt_key_at_rest(hex_ciphertext: &str, key_bytes: Option<&[u8; 32]>) -> Result<String, String> {
     let default_key = get_aes_key();
     let key_arr = key_bytes.unwrap_or(&default_key);
@@ -179,8 +181,7 @@ where
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         if let Some(auth_header) = parts.headers.get(header::AUTHORIZATION) {
             if let Ok(auth_str) = auth_header.to_str() {
-                if auth_str.starts_with("Bearer ") {
-                    let token = &auth_str[7..];
+                if let Some(token) = auth_str.strip_prefix("Bearer ") {
                     match decode_jwt(token, None) {
                         Ok(claims) => return Ok(AuthenticatedUser { user_id: claims.user_id }),
                         Err(err) => return Err((StatusCode::UNAUTHORIZED, err)),

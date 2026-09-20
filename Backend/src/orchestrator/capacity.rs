@@ -29,14 +29,14 @@ mod tests {
     #[test]
     fn test_capacity_guard_garage() {
         let tier = OfficeTier::Garage;
-        assert!(CapacityGuard::check_capacity(tier, 1).is_ok());
-        assert!(CapacityGuard::check_capacity(tier, 2).is_err());
+        assert!(CapacityGuard::check_capacity(tier, 5).is_ok());
+        assert!(CapacityGuard::check_capacity(tier, 6).is_err());
     }
 
     #[test]
     fn test_capacity_guard_enterprise() {
         let tier = OfficeTier::EnterpriseCampus;
-        assert!(CapacityGuard::check_capacity(tier, 8).is_ok());
-        assert!(CapacityGuard::check_capacity(tier, 9).is_err());
+        assert!(CapacityGuard::check_capacity(tier, 25).is_ok());
+        assert!(CapacityGuard::check_capacity(tier, 26).is_err());
     }
 }

@@ -2,10 +2,12 @@ use crate::bridge::event_bus::TelemetryEventBus;
 use crate::models::events::TelemetryEvent;
 use tracing::info;
 
+#[allow(dead_code)]
 pub struct TauriIpcBridge {
     event_bus: TelemetryEventBus,
 }
 
+#[allow(dead_code)]
 impl TauriIpcBridge {
     pub fn new(event_bus: TelemetryEventBus) -> Self {
         Self { event_bus }

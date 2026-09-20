@@ -120,8 +120,9 @@ export const createEmployeeSlice: StateCreator<
   },
 
   hireEmployee: (profile) => {
+    const activatedProfile = { ...profile, isActive: true };
     set((state) => ({
-      employees: { ...state.employees, [profile.id]: profile },
+      employees: { ...state.employees, [profile.id]: activatedProfile },
       agentStates: { ...state.agentStates, [profile.id]: 'IDLE' },
       previousAgentStates: {
         ...state.previousAgentStates,
@@ -131,7 +132,7 @@ export const createEmployeeSlice: StateCreator<
         ...state.agentMetadata,
         [profile.id]: {
           targetFile: undefined,
-          thoughtProcess: 'Freshly hired. Ready for first assignment.',
+          thoughtProcess: 'Joined the team. Ready for sprint assignment.',
         },
       },
     }));

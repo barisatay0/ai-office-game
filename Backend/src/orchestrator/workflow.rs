@@ -12,6 +12,7 @@ use crate::orchestrator::budget::TokenBudgetTracker;
 use crate::orchestrator::capacity::CapacityGuard;
 use crate::services::git::GitService;
 use crate::services::github::GithubService;
+use crate::services::semantic::SemanticCodeParser;
 
 pub struct WorkflowOrchestrator {
     state: AppState,
@@ -37,7 +38,10 @@ impl WorkflowOrchestrator {
         repo: &str,
         issue_number: u64,
         verification_cmd: Option<&str>,
+        assigned_agent: Option<AgentId>,
     ) -> Result<String, String> {
+        let coding_agent_id = assigned_agent.unwrap_or_else(AgentId::backend_dev);
+
         // 1. Capacity Guard Check
         let office_tier = {
             let office_read = self.state.office_state.read().await;
@@ -49,18 +53,13 @@ impl WorkflowOrchestrator {
             self.publish_event(
                 issue_number,
                 EventType::ErrorOccurred,
-                AgentId::TeamLead,
+                AgentId::team_lead(),
                 AgentState::Idle,
                 EventMetadata {
                     active_action: Some("CAPACITY_EXCEEDED".into()),
                     thought_process: Some(cap_err.clone()),
-                    target_file: None,
-                    attempt_number: None,
-                    max_attempts: None,
-                    pr_url: None,
                     error_message: Some(cap_err.clone()),
                     sfx_trigger: Some("error_alarm".into()),
-                    vfx_trigger: None,
                     ..Default::default()
                 },
             );
@@ -70,8 +69,8 @@ impl WorkflowOrchestrator {
         // 2. Check Agent Fatigue/Burnout Status
         {
             let fatigue_read = self.state.fatigue_tracker.read().await;
-            if fatigue_read.is_burnt_out(&AgentId::BackendDev) {
-                let err_msg = format!("Agent {:?} is in BURNOUT status. Use /api/lounge/rest-agent to recover.", AgentId::BackendDev);
+            if fatigue_read.is_burnt_out(&coding_agent_id) {
+                let err_msg = format!("Agent {} is in BURNOUT status. Use /api/lounge/rest-agent to recover.", coding_agent_id);
                 warn!("{err_msg}");
                 return Err(err_msg);
             }
@@ -81,6 +80,42 @@ impl WorkflowOrchestrator {
         let git = GitService::create_ephemeral_workspace()?;
         info!("Ephemeral worktree created at {}", git.workspace_dir());
 
+        let repo_url = if owner.is_empty() || repo.is_empty() {
+            "".to_string()
+        } else {
+            format!("https://github.com/{owner}/{repo}.git")
+        };
+        let github_token = self.state.config.github_token.clone()
+            .or_else(|| std::env::var("GITHUB_TOKEN").ok());
+
+        if let Err(e) = git.setup_workspace(&repo_url, github_token.as_deref()) {
+            warn!("Failed to setup workspace for {owner}/{repo}: {e}. Proceeding with fallback files.");
+        }
+
+        // Extract AST semantic symbols from workspace
+        let mut file_symbols_summary = String::new();
+        let src_dir = std::path::Path::new(git.workspace_dir()).join("src");
+        let scan_dir = if src_dir.exists() { src_dir } else { std::path::PathBuf::from(git.workspace_dir()) };
+
+        if let Ok(entries) = std::fs::read_dir(&scan_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    if let Ok(content) = std::fs::read_to_string(&path) {
+                        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+                        if let Ok(symbols) = SemanticCodeParser::parse_file_symbols(file_name, &content) {
+                            if !symbols.is_empty() {
+                                file_symbols_summary.push_str(&format!("\n--- Symbols for {} ---\n", file_name));
+                                for sym in symbols.iter().take(15) {
+                                    file_symbols_summary.push_str(&format!("  [{}] {} (lines {}-{})\n", sym.kind, sym.signature_text, sym.line_start, sym.line_end));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let mut budget = TokenBudgetTracker::new(self.state.config.max_token_budget_per_cycle);
 
         // Task Ingestion Telemetry Event
@@ -88,18 +123,14 @@ impl WorkflowOrchestrator {
         self.publish_event(
             issue_number,
             EventType::AgentStateChange,
-            AgentId::TeamLead,
+            AgentId::team_lead(),
             AgentState::Planning,
             EventMetadata {
                 active_action: Some("TASK_INGESTION".into()),
                 thought_process: Some(format!("Fetching GitHub issue #{issue_number} details from {owner}/{repo}")),
-                target_file: None,
                 attempt_number: Some(1),
                 max_attempts: Some(6),
-                pr_url: None,
-                error_message: None,
                 sfx_trigger: Some("paper_rustle".into()),
-                vfx_trigger: None,
                 ..Default::default()
             },
         );
@@ -114,26 +145,45 @@ impl WorkflowOrchestrator {
             }
         );
 
-        // 4. Architectural Planning (TeamLead) — dynamic prompt from employee_registry
-        let team_lead_static = AgentRole::team_lead();
-        let team_lead_prompt: String = {
-            let registry = self.state.employee_registry.read().await;
-            registry
-                .get("team_lead")
-                .map(|p| p.build_system_prompt())
-                .unwrap_or_else(|| team_lead_static.system_prompt.to_string())
+        // Fetch user session tokens for OAuth routing if enabled
+        let (google_token, google_ai_enabled) = {
+            let u = self.state.user_vector.read().await;
+            (u.google_access_token.clone(), u.google_ai_enabled)
         };
+
+        // 4. Architectural Planning (TeamLead) — dynamic prompt from employee_registry
+        let team_lead_profile = {
+            let registry = self.state.employee_registry.read().await;
+            registry.get("team_lead").cloned()
+        };
+
+        let team_lead_static = AgentRole::team_lead();
+        let team_lead_prompt: String = team_lead_profile
+            .as_ref()
+            .map(|p| p.build_system_prompt())
+            .unwrap_or_else(|| team_lead_static.system_prompt.to_string());
+
+        let mut plan_user_content = format!("Issue Title: {}\nIssue Body:\n{}", issue_details.title, issue_details.body);
+        if !file_symbols_summary.is_empty() {
+            plan_user_content.push_str(&format!("\n\nRepository Symbols & Signatures:\n{}", file_symbols_summary));
+        }
 
         let plan_messages = vec![
             ChatMessage { role: "system".into(), content: team_lead_prompt, cache_control: None },
             ChatMessage {
                 role: "user".into(),
-                content: format!("Issue Title: {}\nIssue Body:\n{}", issue_details.title, issue_details.body),
+                content: plan_user_content,
                 cache_control: None,
             },
         ];
 
-        let plan_response = self.router.completion(&plan_messages, &[]).await?;
+        let plan_response = self.router.completion_for_employee(
+            team_lead_profile.as_ref(),
+            google_token.as_deref(),
+            google_ai_enabled,
+            &plan_messages,
+            &[],
+        ).await?;
         budget.record_usage(plan_response.input_tokens, plan_response.output_tokens);
 
         let plan_json = OutputNormalizer::sanitize_and_parse_json(&plan_response.text_content)
@@ -147,7 +197,7 @@ impl WorkflowOrchestrator {
         self.publish_event(
             issue_number,
             EventType::AgentStateChange,
-            AgentId::TeamLead,
+            AgentId::team_lead(),
             AgentState::Planning,
             EventMetadata {
                 active_action: Some("PLANNING_COMPLETE".into()),
@@ -155,16 +205,11 @@ impl WorkflowOrchestrator {
                 target_file: plan_json["target_files"][0].as_str().map(String::from),
                 attempt_number: Some(1),
                 max_attempts: Some(6),
-                pr_url: None,
-                error_message: None,
-                sfx_trigger: None,
-                vfx_trigger: None,
                 ..Default::default()
             },
         );
 
-        // 5. Interactive Development Loop (BackendDev)
-        let dev_role_static = AgentRole::backend_dev();
+        // 5. Interactive Development Loop (Coding Agent)
         let branch_name = format!("feature/issue-{issue_number}-autofix");
         git.checkout_branch(&branch_name).ok();
 
@@ -172,6 +217,16 @@ impl WorkflowOrchestrator {
         let max_attempts = 6;
         let mut last_error_log = String::new();
         let mut patch_applied_successfully = false;
+
+        let dev_profile = {
+            let registry = self.state.employee_registry.read().await;
+            registry.get(coding_agent_id.as_str()).cloned()
+        };
+        let dev_role_static = AgentRole::backend_dev();
+        let dev_system_prompt: String = dev_profile
+            .as_ref()
+            .map(|p| p.build_system_prompt())
+            .unwrap_or_else(|| dev_role_static.system_prompt.to_string());
 
         while attempt < max_attempts {
             attempt += 1;
@@ -187,7 +242,7 @@ impl WorkflowOrchestrator {
             self.publish_event(
                 issue_number,
                 EventType::AgentStateChange,
-                AgentId::BackendDev,
+                coding_agent_id.clone(),
                 AgentState::Coding,
                 EventMetadata {
                     active_action: Some("APPLYING_PATCH".into()),
@@ -195,10 +250,8 @@ impl WorkflowOrchestrator {
                     target_file: plan_json["target_files"][0].as_str().map(String::from),
                     attempt_number: Some(attempt as u32),
                     max_attempts: Some(max_attempts as u32),
-                    pr_url: None,
                     error_message: if last_error_log.is_empty() { None } else { Some(last_error_log.clone()) },
                     sfx_trigger: Some("keyboard_click".into()),
-                    vfx_trigger: None,
                     ..Default::default()
                 },
             );
@@ -208,24 +261,26 @@ impl WorkflowOrchestrator {
                 issue_details.title, issue_details.body, branch_name, plan_json["target_files"]
             );
 
+            if !file_symbols_summary.is_empty() {
+                dev_prompt.push_str(&format!("\n\nRepository Symbols & Signatures:\n{}", file_symbols_summary));
+            }
+
             if !last_error_log.is_empty() {
                 dev_prompt.push_str(&format!("\n\nPREVIOUS COMPILATION/VERIFICATION ERROR LOG:\n{}", last_error_log));
             }
 
-            let dev_system_prompt: String = {
-                let registry = self.state.employee_registry.read().await;
-                registry
-                    .get("backend_dev")
-                    .map(|p| p.build_system_prompt())
-                    .unwrap_or_else(|| dev_role_static.system_prompt.to_string())
-            };
-
             let dev_messages = vec![
-                ChatMessage { role: "system".into(), content: dev_system_prompt, cache_control: None },
+                ChatMessage { role: "system".into(), content: dev_system_prompt.clone(), cache_control: None },
                 ChatMessage { role: "user".into(), content: dev_prompt, cache_control: None },
             ];
 
-            let dev_response = self.router.completion(&dev_messages, &[]).await?;
+            let dev_response = self.router.completion_for_employee(
+                dev_profile.as_ref(),
+                google_token.as_deref(),
+                google_ai_enabled,
+                &dev_messages,
+                &[],
+            ).await?;
             budget.record_usage(dev_response.input_tokens, dev_response.output_tokens);
 
             let patch_json = match OutputNormalizer::sanitize_and_parse_json(&dev_response.text_content) {
@@ -251,7 +306,7 @@ impl WorkflowOrchestrator {
                     self.publish_event(
                         issue_number,
                         EventType::PatchApplied,
-                        AgentId::BackendDev,
+                        coding_agent_id.clone(),
                         AgentState::Coding,
                         EventMetadata {
                             active_action: Some("FILE_MODIFIED".into()),
@@ -259,10 +314,7 @@ impl WorkflowOrchestrator {
                             target_file: Some(file_path.clone()),
                             attempt_number: Some(attempt as u32),
                             max_attempts: Some(max_attempts as u32),
-                            pr_url: None,
-                            error_message: None,
                             sfx_trigger: Some("keyboard_click".into()),
-                            vfx_trigger: None,
                             ..Default::default()
                         },
                     );
@@ -274,18 +326,13 @@ impl WorkflowOrchestrator {
                 self.publish_event(
                     issue_number,
                     EventType::VerificationStatus,
-                    AgentId::DevopsDev,
+                    AgentId::devops_dev(),
                     AgentState::Verifying,
                     EventMetadata {
                         active_action: Some("RUNNING_VERIFICATION".into()),
                         thought_process: Some(format!("Running check command: {cmd}")),
-                        target_file: None,
                         attempt_number: Some(attempt as u32),
                         max_attempts: Some(max_attempts as u32),
-                        pr_url: None,
-                        error_message: None,
-                        sfx_trigger: None,
-                        vfx_trigger: None,
                         ..Default::default()
                     },
                 );
@@ -295,7 +342,7 @@ impl WorkflowOrchestrator {
                         info!("Verification passed cleanly on attempt {attempt}.");
                         {
                             let mut fatigue_write = self.state.fatigue_tracker.write().await;
-                            fatigue_write.record_success(&AgentId::BackendDev);
+                            fatigue_write.record_success(&coding_agent_id);
                         }
                         patch_applied_successfully = true;
                         break;
@@ -305,21 +352,19 @@ impl WorkflowOrchestrator {
                         last_error_log = log;
 
                         let mut fatigue_write = self.state.fatigue_tracker.write().await;
-                        let status = fatigue_write.record_failure(AgentId::BackendDev);
+                        let status = fatigue_write.record_failure(coding_agent_id.clone());
                         if status == crate::orchestrator::fatigue::FatigueStatus::Burnout {
-                            let burn_msg = format!("Agent {:?} reached BURNOUT state after 3 consecutive failures.", AgentId::BackendDev);
+                            let burn_msg = format!("Agent {} reached BURNOUT state after 3 consecutive failures.", coding_agent_id);
                             self.publish_event(
                                 issue_number,
                                 EventType::ErrorOccurred,
-                                AgentId::BackendDev,
+                                coding_agent_id.clone(),
                                 AgentState::Burnout,
                                 EventMetadata {
                                     active_action: Some("BURNOUT".into()),
                                     thought_process: Some(burn_msg.clone()),
-                                    target_file: None,
                                     attempt_number: Some(attempt as u32),
                                     max_attempts: Some(max_attempts as u32),
-                                    pr_url: None,
                                     error_message: Some(burn_msg.clone()),
                                     sfx_trigger: Some("error_alarm".into()),
                                     vfx_trigger: Some("burnout_smoke".into()),
@@ -346,18 +391,15 @@ impl WorkflowOrchestrator {
             self.publish_event(
                 issue_number,
                 EventType::ErrorOccurred,
-                AgentId::BackendDev,
+                coding_agent_id.clone(),
                 AgentState::Idle,
                 EventMetadata {
                     active_action: Some("FAILED".into()),
                     thought_process: Some("Max attempts exhausted without clean verification.".into()),
-                    target_file: None,
                     attempt_number: Some(max_attempts as u32),
                     max_attempts: Some(max_attempts as u32),
-                    pr_url: None,
                     error_message: Some(err_msg.clone()),
                     sfx_trigger: Some("error_alarm".into()),
-                    vfx_trigger: None,
                     ..Default::default()
                 },
             );
@@ -383,16 +425,14 @@ impl WorkflowOrchestrator {
         self.publish_event(
             issue_number,
             EventType::PrDelivered,
-            AgentId::TeamLead,
+            AgentId::team_lead(),
             AgentState::Idle,
             EventMetadata {
                 active_action: Some("PR_CREATED".into()),
                 thought_process: Some("Pull Request successfully created and delivered.".into()),
-                target_file: None,
                 attempt_number: Some(attempt as u32),
                 max_attempts: Some(max_attempts as u32),
                 pr_url: Some(pr_url.clone()),
-                error_message: None,
                 sfx_trigger: Some("desk_upgrade".into()),
                 vfx_trigger: Some("confetti_burst".into()),
                 ..Default::default()

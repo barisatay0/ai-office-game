@@ -12,18 +12,18 @@ pub enum OfficeTier {
 impl OfficeTier {
     pub fn max_agent_desks(&self) -> usize {
         match self {
-            OfficeTier::Garage => 1,
-            OfficeTier::CoWorkingHub => 3,
-            OfficeTier::TechOffice => 5,
-            OfficeTier::EnterpriseCampus => 8,
+            OfficeTier::Garage => 5,
+            OfficeTier::CoWorkingHub => 8,
+            OfficeTier::TechOffice => 14,
+            OfficeTier::EnterpriseCampus => 25,
         }
     }
 
     pub fn upgrade_cost(&self) -> Option<u64> {
         match self {
-            OfficeTier::Garage => Some(500),
-            OfficeTier::CoWorkingHub => Some(2500),
-            OfficeTier::TechOffice => Some(10000),
+            OfficeTier::Garage => Some(1500),
+            OfficeTier::CoWorkingHub => Some(5000),
+            OfficeTier::TechOffice => Some(15000),
             OfficeTier::EnterpriseCampus => None,
         }
     }

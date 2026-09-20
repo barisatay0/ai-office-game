@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
-import { X, GitBranch, AlertCircle, Kanban, RefreshCw, Plus } from 'lucide-react';
-import type { IssuePriority, IssueStatus } from '../types';
+import { X, GitBranch, AlertCircle, Kanban, RefreshCw, Plus, Play } from 'lucide-react';
+import type { Issue, IssuePriority, IssueStatus } from '../types';
 
 export const WhiteboardModal: React.FC = () => {
   const isOpen = useAppStore((state) => state.isWhiteboardOpen);
@@ -14,9 +14,20 @@ export const WhiteboardModal: React.FC = () => {
   const agentStates = useAppStore((state) => state.agentStates);
   const createIssue = useAppStore((state) => state.createIssue);
   const updateIssueStatus = useAppStore((state) => state.updateIssueStatus);
+  const triggerTask = useAppStore((state) => state.triggerTask);
 
   const [showNewIssue, setShowNewIssue] = useState(false);
-  const [newIssueForm, setNewIssueForm] = useState({ title: '', description: '', priority: 'MEDIUM', repo: 'ai-office-engine/backend' });
+  const [newIssueForm, setNewIssueForm] = useState({ title: '', description: '', priority: 'MEDIUM' as IssuePriority, repo: 'ai-office-engine/backend' });
+  const [dispatchingIssueId, setDispatchingIssueId] = useState<number | null>(null);
+
+  const handleStartTask = async (issue: Issue) => {
+    setDispatchingIssueId(issue.id);
+    try {
+      await triggerTask(issue);
+    } finally {
+      setDispatchingIssueId(null);
+    }
+  };
 
   const handleDragStart = (e: React.DragEvent, issueId: number) => {
     e.dataTransfer.setData('issueId', issueId.toString());
@@ -162,7 +173,7 @@ export const WhiteboardModal: React.FC = () => {
                   <div className="mb-3 p-3 bg-[#1A0E0A] border-2 border-[#5C3A21] rounded-xl space-y-2">
                     <input type="text" placeholder="Issue Title" value={newIssueForm.title} onChange={e => setNewIssueForm({...newIssueForm, title: e.target.value})} className="w-full bg-[#2C1A14] text-xs p-1.5 rounded text-[#FFF8E7] border border-[#5C3A21]" />
                     <textarea placeholder="Description" value={newIssueForm.description} onChange={e => setNewIssueForm({...newIssueForm, description: e.target.value})} className="w-full bg-[#2C1A14] text-xs p-1.5 rounded text-[#FFF8E7] border border-[#5C3A21] h-12" />
-                    <select value={newIssueForm.priority} onChange={e => setNewIssueForm({...newIssueForm, priority: e.target.value})} className="w-full bg-[#2C1A14] text-xs p-1.5 rounded text-[#FFF8E7] border border-[#5C3A21]">
+                    <select value={newIssueForm.priority} onChange={e => setNewIssueForm({...newIssueForm, priority: e.target.value as IssuePriority})} className="w-full bg-[#2C1A14] text-xs p-1.5 rounded text-[#FFF8E7] border border-[#5C3A21]">
                       <option value="LOW">LOW</option>
                       <option value="MEDIUM">MEDIUM</option>
                       <option value="HIGH">HIGH</option>
@@ -240,6 +251,20 @@ export const WhiteboardModal: React.FC = () => {
                               })}
                             </div>
                           </div>
+
+                          {(col.status === 'TODO' || col.status === 'IN_PROGRESS') && (
+                            <div className="pt-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleStartTask(issue)}
+                                disabled={dispatchingIssueId === issue.id || !issue.assignedAgent}
+                                className="w-full btn-game-amber px-3 py-1.5 text-xs flex items-center justify-center space-x-1.5 rounded-lg shadow font-extrabold disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                              >
+                                <Play className="w-3.5 h-3.5 text-amber-950 fill-amber-950" />
+                                <span>{dispatchingIssueId === issue.id ? 'Dispatching...' : 'Dispatch Agent'}</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     ))

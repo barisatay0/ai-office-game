@@ -9,20 +9,22 @@ import { RecruitmentModal } from './RecruitmentModal';
 
 // ─── Static Config ─────────────────────────────────────────────────────────────
 
-const CATEGORIES: { id: ItemCategory; label: string; emoji: string }[] = [
+export type StoreCategoryTab = ItemCategory | 'TEAM';
+
+const CATEGORIES: { id: StoreCategoryTab; label: string; emoji: string }[] = [
   { id: 'DESK',   label: 'Desks',    emoji: '🪵' },
   { id: 'SKIN',   label: 'Skins',    emoji: '👤' },
   { id: 'GADGET', label: 'Gadgets',  emoji: '⚙️' },
   { id: 'PET',    label: 'Pets',     emoji: '🐾' },
   { id: 'DECOR',  label: 'Decor',    emoji: '🎨' },
-  { id: 'TEAM' as any,   label: 'Team',     emoji: '👥' },
+  { id: 'TEAM',   label: 'Team',     emoji: '👥' },
 ];
 
 const TIER_DATA: Record<OfficeTier, { label: string; costCoins: number; slots: number; perk: string }> = {
-  garage:            { label: 'Garage Startup',    costCoins: 0,     slots: 1, perk: 'Basic Workspace'                             },
-  co_working_hub:    { label: 'Co-Working Hub',    costCoins: 500,   slots: 3, perk: '+10% Team Productivity · 3 Desk Slots'       },
-  tech_office:       { label: 'Tech Office',        costCoins: 2500,  slots: 5, perk: '+25% Coding Speed · 5 Desk Slots'            },
-  enterprise_campus: { label: 'Enterprise Campus', costCoins: 10000, slots: 8, perk: '-30% Token Consumption · 8 Desk Slots'       },
+  garage:            { label: 'Garage Startup',    costCoins: 0,     slots: 5,  perk: 'Base workspace, 5 starter seats'                     },
+  co_working_hub:    { label: 'Co-Working Hub',    costCoins: 1500,  slots: 8,  perk: '+15% Speed, Lounge Coffee Access · 8 Desk Slots'     },
+  tech_office:       { label: 'Tech Office',       costCoins: 5000,  slots: 14, perk: '+25% Speed, -10% Token Cost · 14 Desk Slots'        },
+  enterprise_campus: { label: 'Enterprise Campus', costCoins: 15000, slots: 25, perk: '-25% Token Cost, Auto-Healing CI/CD · 25 Desk Slots' },
 };
 
 const TIERS: OfficeTier[] = ['garage', 'co_working_hub', 'tech_office', 'enterprise_campus'];
@@ -271,7 +273,7 @@ export const StoreModal: React.FC = () => {
   const upgradeOfficeTier = useAppStore((s) => s.upgradeOfficeTier);
   const addToast          = useAppStore((s) => s.addToast);
 
-  const [activeCategory, setActiveCategory] = useState<ItemCategory | 'TEAM'>('DESK');
+  const [activeCategory, setActiveCategory] = useState<StoreCategoryTab>('DESK');
   const [selectedId, setSelectedId]         = useState<string | null>(null);
   const [showRecruitment, setShowRecruitment] = useState(false);
 

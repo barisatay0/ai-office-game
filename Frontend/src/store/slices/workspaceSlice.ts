@@ -1,6 +1,7 @@
 import type { StateCreator } from 'zustand';
 import axios from 'axios';
-import type { AgentId, Issue, Repository } from '../../types';
+import type { AgentId, CreateIssuePayload, Issue, IssueStatus, Repository } from '../../types';
+import { useAppStore } from '../useAppStore';
 
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8080/api';
 
@@ -87,8 +88,9 @@ export interface WorkspaceSliceActions {
   ) => void;
   fetchWorkspaceData: () => Promise<void>;
   assignIssue: (issueId: number, agentId: AgentId) => Promise<void>;
-  createIssue: (payload: any) => Promise<void>;
-  updateIssueStatus: (issueId: number, status: string) => Promise<void>;
+  createIssue: (payload: CreateIssuePayload) => Promise<void>;
+  updateIssueStatus: (issueId: number, status: IssueStatus) => Promise<void>;
+  triggerTask: (issue: Issue) => Promise<void>;
 }
 
 export type WorkspaceSlice = WorkspaceSliceState & WorkspaceSliceActions;
@@ -142,7 +144,7 @@ export const createWorkspaceSlice: StateCreator<
     }));
   },
 
-  createIssue: async (payload) => {
+  createIssue: async (payload: CreateIssuePayload) => {
     try {
       const res = await axios.post(`${API_BASE}/workspace/issues`, payload);
       if (res.data.success) {
@@ -151,23 +153,60 @@ export const createWorkspaceSlice: StateCreator<
     } catch {
       // Offline fallback
       set((state) => ({
-        issues: [...state.issues, {
-          id: Date.now(),
-          ...payload,
-          status: 'TODO',
-          attemptCount: 0,
-          maxAttempts: 3
-        }]
+        issues: [
+          ...state.issues,
+          {
+            id: Date.now(),
+            ...payload,
+            status: 'TODO',
+            attemptCount: 0,
+            maxAttempts: 3,
+          },
+        ],
       }));
     }
   },
 
-  updateIssueStatus: async (issueId, status) => {
+  updateIssueStatus: async (issueId: number, status: IssueStatus) => {
     try {
       await axios.patch(`${API_BASE}/workspace/issues/${issueId}/status`, { status });
-    } catch {}
+    } catch {
+      // Offline fallback
+    }
     set((state) => ({
-      issues: state.issues.map(i => i.id === issueId ? { ...i, status: status as any } : i)
+      issues: state.issues.map((i) =>
+        i.id === issueId ? { ...i, status } : i
+      ),
     }));
+  },
+
+  triggerTask: async (issue: Issue) => {
+    try {
+      const userProfile = useAppStore.getState().userProfile;
+      const repoFullName = userProfile?.githubRepo || issue.repo || 'ai-office-engine/backend';
+      const [owner, repo] = repoFullName.split('/');
+
+      await axios.post(`${API_BASE}/v1/task`, {
+        owner: owner || 'ai-office-engine',
+        repo: repo || 'backend',
+        issue_number: issue.id,
+        assigned_agent: issue.assignedAgent,
+        verification_cmd: 'cargo check',
+      });
+    } catch {
+      // Offline fallback: simulate dispatch locally
+      if (issue.assignedAgent) {
+        useAppStore.setState((s) => ({
+          agentStates: { ...s.agentStates, [issue.assignedAgent!]: 'CODING' },
+          agentMetadata: {
+            ...s.agentMetadata,
+            [issue.assignedAgent!]: {
+              targetFile: 'src/main.rs',
+              thoughtProcess: `Working on issue #${issue.id}: ${issue.title}`,
+            },
+          },
+        }));
+      }
+    }
   },
 });

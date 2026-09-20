@@ -38,6 +38,7 @@ pub enum AgentRole {
 // ─── Skill Set ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SkillSet {
     /// Main area of expertise shown on the agent card.
     pub primary: String,
@@ -52,6 +53,7 @@ pub struct SkillSet {
 // ─── Employee Profile ─────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EmployeeProfile {
     /// Unique string identifier, e.g. `"team_lead"` or `"alex_chen"`.
     pub id: String,

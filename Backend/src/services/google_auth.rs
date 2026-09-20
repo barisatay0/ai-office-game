@@ -12,6 +12,7 @@ pub struct GoogleAuthUrlResponse {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[allow(dead_code)]
 pub struct GoogleCallbackPayload {
     pub code: String,
     pub state: Option<String>,

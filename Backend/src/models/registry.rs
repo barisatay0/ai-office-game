@@ -22,11 +22,15 @@ pub struct PassivePerk {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CosmeticItem {
+    #[serde(alias = "id", alias = "item_id", rename = "id")]
     pub item_id: String,
     pub name: String,
     pub category: ItemCategory,
+    #[serde(alias = "priceCoins", alias = "cost_coins", rename = "priceCoins")]
     pub cost_coins: u64,
+    #[serde(alias = "minTier", alias = "required_office_tier", rename = "minTier")]
     pub required_office_tier: OfficeTier,
     #[serde(default)]
     pub passive_perk: Option<PassivePerk>,
